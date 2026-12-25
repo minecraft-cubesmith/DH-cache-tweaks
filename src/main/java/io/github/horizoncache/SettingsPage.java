@@ -24,10 +24,15 @@ public final class SettingsPage implements ConfigEntryPoint {
                 .addOption(flag(builder, "enabled", true, value -> settings.enabled = value, () -> settings.enabled))
                 .addOption(number(builder, "start", 256, 128, 1024, 64, value -> settings.start = value,
                     () -> settings.start))
-                .addOption(number(builder, "frames", 5, 1, 15, 2, value -> settings.frames = value,
-                    () -> settings.frames))
+                .addOption(number(builder, "interval", 10, 0, Settings.LONGEST, Settings.STEP,
+                    value -> settings.interval = value, () -> settings.interval))
                 .addOption(number(builder, "pixels", 3, 1, 10, 1, value -> settings.pixels = value,
                     () -> settings.pixels)))
+            .addOptionGroup(builder.createOptionGroup()
+                .addOption(flag(builder, "hidden", true, value -> settings.skipHidden = value,
+                    () -> settings.skipHidden))
+                .addOption(number(builder, "plants", 0, 0, 1024, 64, value -> settings.plants = value,
+                    () -> settings.plants)))
             .addOptionGroup(builder.createOptionGroup()
                 .addOption(flag(builder, "measure", false, value -> settings.measure = value, () -> settings.measure))
                 .addOption(flag(builder, "show", false, value -> settings.show = value, () -> settings.show))));
@@ -45,7 +50,10 @@ public final class SettingsPage implements ConfigEntryPoint {
 
     private static OptionBuilder number(ConfigBuilder builder, String key, int fallback, int low, int high, int step,
                                         Consumer<Integer> save, Supplier<Integer> load) {
-        ControlValueFormatter formatter = value -> Component.translatable("horizoncache." + key + ".value", value);
+        ControlValueFormatter formatter = value -> value == 0
+            ? Component.translatable("horizoncache." + key + ".zero")
+            : Component.translatable("horizoncache." + key + ".value",
+                key.equals("interval") ? Settings.seconds(value) : value);
         return builder.createIntegerOption(Identifier.fromNamespaceAndPath(ID, key))
             .setName(Component.translatable("horizoncache." + key))
             .setTooltip(Component.translatable("horizoncache." + key + ".tooltip"))

@@ -71,7 +71,7 @@ public final class HorizonCache {
             original.draw(pass, remaining(terrain));
         } else if (pass == EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO) {
             // Plants. They come right after the rest and are part of the same image.
-            original.draw(pass, remaining(terrain));
+            original.draw(pass, closeEnough(remaining(terrain)));
             stopTimer();
             SKIPPED.clear();
         } else {
@@ -87,7 +87,7 @@ public final class HorizonCache {
         SKIPPED.clear();
         kind = UNCHANGED;
         startTimer();
-        if (broken || !SETTINGS.enabled || SETTINGS.frames < 2) {
+        if (broken || !SETTINGS.enabled || SETTINGS.interval == 0) {
             forget();
             return;
         }
@@ -104,13 +104,13 @@ public final class HorizonCache {
         // Nothing of Iris is caught here. Its errors should look like they do without this mod.
         Selection selection = new Selection(distant);
         original.draw(EDhApiTerrainRenderPass.OPAQUE, selection);
-        original.draw(EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO, selection);
+        original.draw(EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO, closeEnough(selection));
         for (Object section : distant) {
             SKIPPED.put(section, true);
         }
         try {
             IMAGE.save(target.getDepthView(), target.getColorViews());
-            SCHEDULE.drawn(pipeline, NOW);
+            SCHEDULE.drawn(pipeline, NOW, time);
         } catch (RuntimeException exception) {
             fail(exception);
         }
@@ -133,7 +133,8 @@ public final class HorizonCache {
         // Closer terrain is cut off pixel by pixel where chunks begin, and that border moves.
         double start = Math.max(SETTINGS.start, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
         int height = Minecraft.getInstance().level.getHeight();
-        boolean reuse = SCHEDULE.canReuse(pipeline, NOW, SETTINGS.frames, SETTINGS.pixels, start);
+        boolean reuse = SCHEDULE.canReuse(pipeline, NOW, System.nanoTime(),
+            SETTINGS.interval * 10_000_000L, SETTINGS.pixels, start);
 
         List<Object> distant = new ArrayList<>();
         long distantVertices = 0;
@@ -148,7 +149,7 @@ public final class HorizonCache {
             double x = corner.x - NOW.x;
             double y = corner.y - NOW.y;
             double z = corner.z - NOW.z;
-            double size = (double) SECTION * (1 << section.getDetailLevel());
+            double size = size(section);
             boolean far = Math.hypot(outside(x, size), outside(z, size)) >= start;
             if (far) {
                 distant.add(section);
@@ -193,6 +194,33 @@ public final class HorizonCache {
         CAUSES[SCHEDULE.cause().ordinal()]++;
         kind = REDRAWN;
         return distant;
+    }
+
+    private static double size(IDhApiTerrainBufferContainer section) {
+        return (double) SECTION * (1 << section.getDetailLevel());
+    }
+
+    /** Leaves out sections whose plants are too far away. */
+    private static IDhApiReadOnlyList<?> closeEnough(IDhApiReadOnlyList<?> terrain) {
+        if (SETTINGS.plants == 0) {
+            return terrain;
+        }
+        Vec3 camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
+        List<Object> close = new ArrayList<>(terrain.size());
+        for (int i = 0; i < terrain.size(); i++) {
+            IDhApiTerrainBufferContainer section = (IDhApiTerrainBufferContainer) terrain.get(i);
+            DhApiVec3i corner = section.getMinCornerBlockPos();
+            double size = size(section);
+            if (Math.hypot(outside(corner.x - camera.x, size), outside(corner.z - camera.z, size)) < SETTINGS.plants) {
+                close.add(section);
+            }
+        }
+        return new Selection(close);
+    }
+
+    /** Called for everything that is sent to the graphics card. */
+    static void countDrawn(int count) {
+        drawnVertices += count;
     }
 
     /** How far the camera is outside of a range of this size. */
@@ -251,24 +279,17 @@ public final class HorizonCache {
                 rest.add(section);
             }
         }
-        countVertices(terrain, rest);
+        countVertices(terrain);
         return SKIPPED.isEmpty() ? terrain : new Selection(rest);
     }
 
-    private static void countVertices(IDhApiReadOnlyList<?> all, List<Object> rest) {
+    private static void countVertices(IDhApiReadOnlyList<?> all) {
         if (!SETTINGS.measure) {
             return;
         }
         // Called for both kinds of terrain, which is why each time adds half.
         for (int i = 0; i < all.size(); i++) {
-            int count = count((IDhApiTerrainBufferContainer) all.get(i));
-            vertices += count;
-            drawnVertices += kind == REUSED ? 0 : count;
-        }
-        if (kind == REUSED) {
-            for (Object section : rest) {
-                drawnVertices += count((IDhApiTerrainBufferContainer) section);
-            }
+            vertices += count((IDhApiTerrainBufferContainer) all.get(i));
         }
     }
 
@@ -341,7 +362,7 @@ public final class HorizonCache {
             text.append(count == 0 ? " no results." : String.format(Locale.ROOT, " average %.2f.", sum / count));
             if (vertices > 0) {
                 text.append(String.format(Locale.ROOT, " Vertices per frame: %.2f of %.2f million.",
-                    drawnVertices / 2e6 / frames, vertices / 2e6 / frames));
+                    drawnVertices / 1e6 / frames, vertices / 2e6 / frames));
             }
             for (Schedule.Cause cause : Schedule.Cause.values()) {
                 if (CAUSES[cause.ordinal()] > 0) {

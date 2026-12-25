@@ -14,6 +14,9 @@ public final class ScheduleTest {
     private static final Object OWNER = new Object();
     private static final int WIDTH = 1600;
     private static final int HEIGHT = 900;
+    /** The clock of Java can start anywhere, even below zero. */
+    private static final long START = Long.MAX_VALUE - 1000;
+    private static final long TENTH = 100_000_000L;
     private static int checks;
 
     private static void check(boolean value, String name) {
@@ -35,27 +38,24 @@ public final class ScheduleTest {
 
     private static Schedule drawn(View view) {
         Schedule schedule = new Schedule();
-        schedule.drawn(OWNER, view);
+        schedule.drawn(OWNER, view, START);
         return schedule;
     }
 
     private static boolean reuse(Schedule schedule, View now) {
-        return schedule.canReuse(OWNER, now, 5, 3, 256);
+        return schedule.canReuse(OWNER, now, START + 1, TENTH, 3, 256);
     }
 
     private static void checkReasons() {
         View first = view(100, 0);
         check(!reuse(new Schedule(), first), "nothing is saved");
         check(reuse(drawn(first), first), "nothing has changed");
-        check(!drawn(first).canReuse(new Object(), first, 5, 3, 256), "another pipeline");
-        check(!drawn(first).canReuse(OWNER, first, 1, 3, 256), "every frame");
+        check(!drawn(first).canReuse(new Object(), first, START, TENTH, 3, 256), "another pipeline");
+        check(framesPerImage(60, 10) == 7, "0.1 seconds are 6 frames, but the number has to be odd");
+        check(framesPerImage(60, 100) == 61, "one second");
+        check(framesPerImage(144, 10) == 15, "a faster screen");
+        check(framesPerImage(10, 10) == 3 && framesPerImage(1, 10) == 3, "three frames are the least");
         Schedule schedule = drawn(first);
-        int reused = 0;
-        while (reuse(schedule, first)) {
-            schedule.reused();
-            reused++;
-        }
-        check(reused == 4 && schedule.cause() == Schedule.Cause.AGE, "one of five frames is drawn: " + reused);
         // 3 pixels at 256 blocks with 70 degrees and 900 lines are 1.2 blocks.
         check(reuse(drawn(first), view(101.1, 0)), "walked a little");
         schedule = drawn(first);
@@ -68,6 +68,17 @@ public final class ScheduleTest {
         schedule = drawn(first);
         schedule.invalidate();
         check(!reuse(schedule, first), "forgotten");
+    }
+
+    private static int framesPerImage(int rate, int hundredths) {
+        Schedule schedule = drawn(view(100, 0));
+        int frames = 1;
+        while (schedule.canReuse(OWNER, view(100, 0), START + frames * 1_000_000_000L / rate, hundredths * 10_000_000L, 3, 256)) {
+            schedule.reused();
+            frames++;
+        }
+        check(schedule.cause() == Schedule.Cause.AGE, "too old");
+        return frames;
     }
 
     /** Places in both images have to belong to the same point in the world. */
@@ -162,22 +173,36 @@ public final class ScheduleTest {
         Path file = Files.createTempDirectory("horizoncache").resolve("config/horizon-cache.properties");
         Settings settings = new Settings(file);
         settings.refresh(0);
-        check(Files.exists(file) && settings.enabled && settings.start == 256 && settings.frames == 5, "defaults");
-        Files.writeString(file, "enabled=false\nstart_blocks=400\nframes=8\npixels=99\nmeasure=true\n");
+        check(Files.exists(file) && settings.enabled && settings.start == 256 && settings.interval == 10
+            && settings.skipHidden && settings.plants == 0, "defaults");
+        Files.writeString(file, "enabled=false\nstart_blocks=400\nseconds=0.37\npixels=99\nmeasure=true\nskip_hidden_faces=false\nplants_blocks=300\n");
         Files.setLastModifiedTime(file, FileTime.fromMillis(1));
         settings.refresh(1);
         check(settings.enabled, "not read again at once");
         settings.refresh(2_000_000_000L);
-        check(!settings.enabled && settings.start == 384 && settings.frames == 7 && settings.pixels == 10
-            && settings.measure && !settings.show, "steps and limits of the menu");
-        Files.writeString(file, "enabled=true\nframes=abc\n");
+        check(!settings.enabled && settings.start == 384 && settings.interval == 35 && settings.pixels == 10
+            && !settings.skipHidden && settings.plants == 256 && settings.measure && !settings.show, "steps and limits of the menu");
+        Files.writeString(file, "enabled=true\nseconds=abc\n");
         Files.setLastModifiedTime(file, FileTime.fromMillis(2));
         settings.refresh(4_000_000_000L);
-        check(!settings.enabled && settings.frames == 7, "a broken file changes nothing");
+        check(!settings.enabled && settings.interval == 35, "a broken file changes nothing");
         settings.save();
         Settings again = new Settings(file);
         again.refresh(0);
-        check(again.start == 384 && again.frames == 7 && again.measure, "saved and read");
+        check(again.start == 384 && again.interval == 35 && again.measure && again.plants == 256
+            && !again.skipHidden, "saved and read");
+        // Version 0.1.0 counted frames, and wrote 1 for "never reuse".
+        int[][] old = {{1, 0}, {3, 5}, {5, 10}, {7, 10}, {15, 25}};
+        for (int[] pair : old) {
+            Files.writeString(file, "frames=" + pair[0] + "\n");
+            Settings converted = new Settings(file);
+            converted.refresh(0);
+            check(converted.interval == pair[1], pair[0] + " frames became " + converted.interval);
+        }
+        Files.writeString(file, "seconds=9\nframes=3\n");
+        Settings limited = new Settings(file);
+        limited.refresh(0);
+        check(limited.interval == 100, "one second is the most");
     }
 
     public static void main(String[] arguments) throws Exception {

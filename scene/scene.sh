@@ -8,7 +8,7 @@ shift 3
 build=${BUILD:-../build/scene}
 cp=$(ls "$libs"/*.jar | tr '\n' ':')
 rm -rf $build && mkdir -p $build/classes $build/config
-printf 'enabled=%s\nmeasure=true\nstart_blocks=%s\nframes=%s\npixels=%s\n' "${ENABLED:-true}" "${START:-256}" "${FRAMES:-5}" "${PIXELS:-3}" \
+printf 'enabled=%s\nmeasure=true\nstart_blocks=%s\nseconds=%s\npixels=%s\n' "${ENABLED:-true}" "${START:-256}" "${SECONDS_KEPT:-0.1}" "${PIXELS:-3}" \
     > $build/config/horizon-cache.properties
 "$JAVA25/bin/javac" -nowarn -proc:none -implicit:class -d $build/classes -cp "$client:$cp" \
     -sourcepath fakes:../stubs-mods src/Scene.java $(find fakes -name '*.java') \

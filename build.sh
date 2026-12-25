@@ -11,5 +11,6 @@ javac --release 21 -implicit:none -nowarn -proc:none -d build/classes -cp "$joml
 javac --release 21 -implicit:none -nowarn -proc:none -d build/test -cp "build/classes:$joml" -sourcepath stubs:stubs-mods \
     $(find src/test/java -name '*.java')
 java -cp "build/classes:build/test:$joml" io.github.horizoncache.ScheduleTest
+java -cp "build/classes:build/test:$joml" io.github.horizoncache.FacesTest
 cp -r src/main/resources/. build/classes/
-jar --create --file build/horizon-cache-0.1.0.jar -C build/classes . -C . LICENSE
+jar --create --file build/horizon-cache-0.2.0.jar -C build/classes . -C . LICENSE

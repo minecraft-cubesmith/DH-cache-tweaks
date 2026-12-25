@@ -5,11 +5,16 @@ import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.Locale;
 import java.util.Properties;
 
 /** The settings and their file. Changes of the file are picked up while the game runs. */
 public final class Settings {
     private static final long CHECK_INTERVAL = 1_000_000_000L;
+
+    /** The menu has steps of this many hundredths of a second. */
+    static final int STEP = 5;
+    static final int LONGEST = 100;
 
     private final Path file;
     private FileTime modified;
@@ -18,8 +23,12 @@ public final class Settings {
 
     public boolean enabled = true;
     public int start = 256;
-    public int frames = 5;
+    /** Hundredths of a second. */
+    public int interval = 10;
     public int pixels = 3;
+    public boolean skipHidden = true;
+    /** In blocks. 0 is without a limit. */
+    public int plants = 0;
     public boolean measure = false;
     public boolean show = false;
 
@@ -63,12 +72,20 @@ public final class Settings {
                 # the normal render distance never is.
                 start_blocks=%d
 
-                # The saved terrain is drawn again after this many frames. 1 means every frame.
-                # Only odd numbers, because the anti-aliasing of shader packs repeats after 8.
-                frames=%d
+                # The saved terrain is drawn again after this many seconds, up to 1. 0 means every
+                # frame. An image is always used for at least three frames.
+                seconds=%s
 
                 # It is drawn again earlier if moving has shifted something by this many pixels.
                 pixels=%d
+
+                # Does not send faces of distant terrain that point away from you. Does not change
+                # the image. Works with enabled=false too.
+                skip_hidden_faces=%s
+
+                # Grass and flowers of Distant Horizons are only drawn up to this many blocks.
+                # 0 means no limit. Works with enabled=false too.
+                plants_blocks=%d
 
                 # Writes to the log every 10 seconds how long the graphics card needs for the
                 # terrain of Distant Horizons. Works with enabled=false too, to compare.
@@ -76,7 +93,7 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, frames, pixels, measure, show));
+                """.formatted(enabled, start, seconds(interval), pixels, skipHidden, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
             System.out.println("[Horizon Cache] Cannot write " + file + ": " + exception);
@@ -89,15 +106,36 @@ public final class Settings {
             values.load(reader);
         }
         int newStart = number(values, "start_blocks", start, 128, 1024);
-        int newFrames = number(values, "frames", frames, 1, 15);
+        int newInterval = interval(values);
         int newPixels = number(values, "pixels", pixels, 1, 10);
+        int newPlants = number(values, "plants_blocks", plants, 0, 1024);
+        skipHidden = flag(values, "skip_hidden_faces", skipHidden);
         enabled = flag(values, "enabled", enabled);
         measure = flag(values, "measure", measure);
         show = flag(values, "show", show);
-        // The menu has steps of 64 blocks and odd numbers of frames.
+        // The menu has steps of 64 blocks.
         start = newStart / 64 * 64;
-        frames = (newFrames - 1) / 2 * 2 + 1;
+        plants = newPlants / 64 * 64;
+        interval = newInterval;
         pixels = newPixels;
+    }
+
+    private int interval(Properties values) {
+        String seconds = values.getProperty("seconds");
+        double hundredths = interval;
+        if (seconds != null) {
+            hundredths = Double.parseDouble(seconds.trim()) * 100;
+        } else if (values.getProperty("frames") != null) {
+            // Version 0.1.0 counted frames. Most people run into the limit of 60 per second.
+            int frames = number(values, "frames", 1, 1, 15);
+            hundredths = frames < 2 ? 0 : Math.max(STEP, frames * 100 / 60.0);
+        }
+        return Math.clamp(Math.round(hundredths / STEP) * STEP, 0, LONGEST);
+    }
+
+    /** The way a number of hundredths is written in the file and in the menu. */
+    static String seconds(int hundredths) {
+        return String.format(Locale.ROOT, "%.2f", hundredths / 100.0);
     }
 
     private static int number(Properties values, String key, int fallback, int low, int high) {

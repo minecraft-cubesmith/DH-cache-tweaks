@@ -13,7 +13,7 @@ public final class Schedule {
     public enum Cause {
         /** Nothing is saved, or it belongs to other textures. */
         NEW,
-        /** The image was used for as many frames as the settings allow. */
+        /** The image was used for as long as the settings allow. */
         AGE,
         /** The camera has moved so far that hills hide other things now. */
         MOVED,
@@ -31,17 +31,28 @@ public final class Schedule {
     private final Vector4d near = new Vector4d();
     private Object owner;
     private boolean usable;
+    /** When the image was drawn, in nanoseconds. */
+    private long birth;
+    /** How many frames have reused it. */
     private int age;
     private Cause cause = Cause.NEW;
 
-    /** Looks at everything except for the terrain itself. */
-    public boolean canReuse(Object owner, View now, int frames, int pixels, double start) {
+    /**
+     * Looks at everything except for the terrain itself.
+     *
+     * @param time   the current time in nanoseconds
+     * @param oldest how old the image may become, in nanoseconds
+     */
+    public boolean canReuse(Object owner, View now, long time, long oldest, int pixels, double start) {
         if (!usable || owner != this.owner || now.width != saved.width || now.height != saved.height
             || now.shareX != saved.shareX || now.shareY != saved.shareY) {
             cause = Cause.NEW;
             return false;
         }
-        if (age + 1 >= frames) {
+        // The anti-aliasing of shader packs moves the image in a pattern of 8 frames. An even number of
+        // frames would only ever show some of its places, so an odd one is waited for. This also keeps
+        // the image for two frames if a single frame already takes longer than the interval.
+        if (time - birth >= oldest && age >= 2 && age % 2 == 0) {
             cause = Cause.AGE;
             return false;
         }
@@ -60,10 +71,11 @@ public final class Schedule {
         return true;
     }
 
-    public void drawn(Object owner, View now) {
+    public void drawn(Object owner, View now, long time) {
         this.owner = owner;
         saved.copyFrom(now);
         usable = true;
+        birth = time;
         age = 0;
     }
 
