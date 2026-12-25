@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "horizoncache",
+  "version": "0.1.0",
+  "name": "Horizon Cache",
+  "description": "Reuses the image of distant terrain of Distant Horizons for a few frames instead of drawing it in every frame. For shader packs with Iris. Experimental.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {"sodium:config_api_user": ["io.github.horizoncache.SettingsPage"]},
+  "mixins": ["horizoncache.mixins.json"],
+  "depends": {"fabricloader": ">=0.19.0", "java": ">=21", "iris": ">=1.12.4 <1.13", "sodium": ">=0.9.4- <0.10", "distanthorizons": ">=3.5.0- <3.6"}
+}

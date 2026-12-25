@@ -1,0 +1,358 @@
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.ShaderSource;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.device.GpuDebugOptions;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.*;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainRenderPass;
+import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.*;
+import com.seibel.distanthorizons.api.objects.math.DhApiVec3i;
+import com.seibel.distanthorizons.api.objects.util.IDhApiReadOnlyList;
+import io.github.horizoncache.HorizonCache;
+import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalDouble;
+import net.irisshaders.iris.compat.dh.DHCompat;
+import net.irisshaders.iris.compat.dh.IrisDhVertexBuffer;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
+import net.irisshaders.iris.targets.RenderFramebuffer;
+import net.irisshaders.iris.uniforms.CapturedRenderingState;
+import net.minecraft.client.Camera;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
+
+/**
+ * Runs the mod with the graphics code of the game and compares every frame that reuses the
+ * saved image with one that draws everything. Iris, Distant Horizons and the window are
+ * replaced by "fakes". See scene.sh.
+ */
+public final class Scene {
+    static final int W = 1600, H = 900, COLUMNS = 32;
+    static final double CHUNKS = 192;
+    static final String VERTEX = """
+        #version 330
+        #extension GL_ARB_separate_shader_objects : require
+        layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; vec4 Jitter; };
+        layout(location = 0) out vec3 scene;
+        layout(location = 1) flat out vec3 normal;
+        layout(location = 2) flat out vec3 tint;
+        float height(ivec2 cell) {
+            vec2 p = (vec2(cell) + 0.5) * Corner.w + vec2(Place.xy);
+            float h = 62.0 + 26.0 * sin(p.x / 97.0) * cos(p.y / 83.0) + 13.0 * sin(p.x / 31.0 + p.y / 43.0)
+                + 110.0 * pow(max(0.0, sin(p.x / 610.0 + 1.0) * sin(p.y / 530.0 + 2.0)), 3.0);
+            return floor(h);
+        }
+        float random(ivec2 p) { return fract(sin(dot(vec2(p % 4096), vec2(12.9898, 78.233))) * 43758.5453); }
+        void main() {
+            int quad = gl_VertexIndex / 6;
+            int corner = int[](0, 1, 2, 2, 1, 3)[gl_VertexIndex % 6];
+            vec2 c = vec2(corner & 1, corner >> 1);
+            ivec2 cell = ivec2(quad / 5 % 32, quad / 160);
+            int side = quad % 5;
+            float size = Corner.w;
+            float top = height(cell);
+            float bottom = top;
+            vec3 p;
+            tint = top > 125.0 ? vec3(0.55) : vec3(0.25, 0.5, 0.15);
+            tint *= 0.8 + 0.4 * random(cell + Place.xy);
+            bool tree = Place.z == 1;
+            if (tree) {
+                // Trunks one block wide, which are the hardest to keep.
+                bottom = top;
+                top += random(cell * 7 + Place.xy) > 0.94 ? 14.0 : 0.0;
+                size = 1.0 * max(1.0, Corner.w / 2.0);
+                tint = vec3(0.35, 0.22, 0.1);
+            }
+            vec2 base = vec2(cell) * Corner.w;
+            ivec2 d = ivec2[](ivec2(0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1))[side];
+            normal = side == 0 ? vec3(0, 1, 0) : vec3(d.x, 0, d.y);
+            if (side == 0) p = vec3(base.x + c.x * size, top, base.y + c.y * size);
+            else {
+                float low = tree ? bottom : min(top, height(cell + d));
+                vec2 along = vec2(abs(d.y), abs(d.x)) * c.x + max(vec2(d), 0.0);
+                p = vec3(base.x + along.x * size, mix(low, top, c.y), base.y + along.y * size);
+            }
+            scene = p + vec3(Corner.x, Corner.y, Corner.z);
+            gl_Position = Screen * vec4(scene, 1.0);
+            gl_Position.xy += gl_Position.w * Jitter.xy;
+            gl_Position.xy = gl_Position.xy * Jitter.zw + (Jitter.zw - 1.0) * gl_Position.w;
+            gl_Position.z = 0.5 * (gl_Position.w - gl_Position.z);
+        }
+        """;
+    static final String FRAGMENT = """
+        #version 330
+        #extension GL_ARB_separate_shader_objects : require
+        layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; vec4 Jitter; };
+        layout(location = 0) in vec3 scene;
+        layout(location = 1) flat in vec3 normal;
+        layout(location = 2) flat in vec3 tint;
+        layout(location = 0) out vec4 a;
+        layout(location = 1) out vec4 b;
+        layout(location = 2) out vec4 c;
+        void main() {
+            if (length(scene.xz) < 192.0 - 16.0) discard;
+            vec3 light = vec3(0.35 + 0.65 * max(0.0, dot(normal, normalize(vec3(0.5, 0.8, 0.3)))));
+            a = vec4(tint * light, 1.0);
+            b = vec4(normal * 0.5 + 0.5, 1.0);
+            c = vec4(1.0, 0.5, 0.25, 1.0);
+        }
+        """;
+
+    static final class Section implements IDhApiTerrainBufferContainer {
+        final int x, z, detail;
+        final IrisDhVertexBuffer[] ground = {new IrisDhVertexBuffer(COLUMNS * COLUMNS * 5 * 6)};
+        final IrisDhVertexBuffer[] trees = {new IrisDhVertexBuffer(COLUMNS * COLUMNS * 5 * 6)};
+        Section(int x, int z, int detail) { this.x = x; this.z = z; this.detail = detail; }
+        int size() { return 64 << detail; }
+        public IDhApiVertexBufferWrapper[] getVboOpaqueWrappers() { return ground; }
+        public IDhApiVertexBufferWrapper[] getVboWithoutSsaoWrappers() { return trees; }
+        public byte getDetailLevel() { return (byte) detail; }
+        public DhApiVec3i getMinCornerBlockPos() {
+            DhApiVec3i v = new DhApiVec3i(); v.x = x; v.y = -64; v.z = z; return v;
+        }
+    }
+
+    record Terrain(List<Section> all) implements IDhApiReadOnlyList<Section> {
+        public Section get(int i) { return all.get(i); }
+        public int size() { return all.size(); }
+    }
+
+    static GpuDevice device;
+    static CompiledRenderPipeline pipeline;
+    static RenderPassLayout layout;
+    static final RenderFramebuffer TARGET = new RenderFramebuffer();
+    static final IrisRenderingPipeline IRIS = new IrisRenderingPipeline();
+    static final List<Section> WORLD = new ArrayList<>();
+    static GpuBuffer readColor, readDepth;
+    static Matrix4f screen;
+    static long drawn;
+
+    static void split(int x, int z, int detail) {
+        int size = 64 << detail;
+        double dx = Math.max(0, Math.max(x, -x - size)), dz = Math.max(0, Math.max(z, -z - size));
+        double distance = Math.hypot(dx, dz);
+        if (distance > 2048) return;
+        if (detail > 0 && distance < 192 * (1 << detail)) {
+            for (int i = 0; i < 4; i++) split(x + (i & 1) * size / 2, z + (i >> 1) * size / 2, detail - 1);
+        } else WORLD.add(new Section(x, z, detail));
+    }
+
+    static void original(EDhApiTerrainRenderPass kind, IDhApiReadOnlyList<?> terrain) {
+        if (terrain.size() == 0) return;
+        int stride = 256;
+        ByteBuffer data = ByteBuffer.allocateDirect(stride * terrain.size()).order(ByteOrder.nativeOrder());
+        FloatParameters f = new FloatParameters();
+        for (int i = 0; i < terrain.size(); i++) {
+            Section s = (Section) terrain.get(i);
+            int o = i * stride;
+            screen.get(o, data);
+            data.putFloat(o + 64, (float) (s.x - Camera.at.x)).putFloat(o + 68, (float) -Camera.at.y)
+                .putFloat(o + 72, (float) (s.z - Camera.at.z)).putFloat(o + 76, s.size() / (float) COLUMNS);
+            data.putInt(o + 80, s.x).putInt(o + 84, s.z).putInt(o + 88, kind == EDhApiTerrainRenderPass.OPAQUE ? 0 : 1);
+            data.putFloat(o + 96, f.x).putFloat(o + 100, f.y).putFloat(o + 104, f.sx).putFloat(o + 108, f.sy);
+        }
+        RenderPassDescriptor.Builder pass = RenderPassDescriptor.builder(() -> "terrain", layout);
+        TARGET.colors.forEach(pass::withAttachment);
+        pass.withAttachment(TARGET.depth);
+        try (GpuBuffer buffer = device.createBuffer(() -> "sections", GpuBuffer.USAGE_UNIFORM, data);
+             RenderPass p = device.createCommandEncoder().createRenderPass(pass.build(new RenderPass.RenderArea(0, 0, W, H)))) {
+            p.setPipeline(pipeline);
+            for (int i = 0; i < terrain.size(); i++) {
+                p.setUniform("Section", buffer.slice(i * stride, 128));
+                p.draw(COLUMNS * COLUMNS * 30, 1, 0, 0);
+                drawn += COLUMNS * COLUMNS * 30;
+            }
+        }
+    }
+
+    static final class FloatParameters {
+        final float x = IRIS.uniforms.data.getFloat(0), y = IRIS.uniforms.data.getFloat(4),
+            sx = IRIS.uniforms.data.getFloat(8), sy = IRIS.uniforms.data.getFloat(12);
+    }
+
+    static boolean visible(Section s) {
+        Vector4f p = new Vector4f();
+        int l = 0, r = 0, b = 0, t = 0, w = 0;
+        for (int i = 0; i < 8; i++) {
+            p.set((float) (s.x + (i & 1) * s.size() - Camera.at.x), (float) (-64 + (i >> 1 & 1) * 384 - Camera.at.y),
+                (float) (s.z + (i >> 2) * s.size() - Camera.at.z), 1);
+            screen.transform(p);
+            if (p.x < -p.w) l++;
+            if (p.x > p.w) r++;
+            if (p.y < -p.w) b++;
+            if (p.y > p.w) t++;
+            if (p.w < 0) w++;
+        }
+        return l < 8 && r < 8 && b < 8 && t < 8 && w < 8;
+    }
+
+    record Image(float[] depth, int[] color) { }
+
+    static Image frame(boolean cache) throws Exception {
+        var encoder = device.createCommandEncoder();
+        for (int i = 0; i < 3; i++) encoder.clearColorTexture(TARGET.colors.get(i).texture(), new Vector4f(0.55f, 0.7f, 0.95f, 1));
+        encoder.clearDepthTexture(TARGET.depth.texture(), 0);
+        List<Section> list = new ArrayList<>();
+        for (Section s : WORLD) if (visible(s)) list.add(s);
+        Terrain terrain = new Terrain(list);
+        drawn = 0;
+        for (var pass : List.of(EDhApiTerrainRenderPass.OPAQUE, EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO)) {
+            if (cache) HorizonCache.draw(IRIS, TARGET, pass, terrain, Scene::original);
+            else original(pass, terrain);
+        }
+        encoder.copyTextureToBuffer(TARGET.depth.texture(), readDepth, 0, 0);
+        encoder.copyTextureToBuffer(TARGET.colors.get(0).texture(), readColor, 0, 0);
+        var fence = encoder.createFence();
+        encoder.submit();
+        fence.awaitCompletion(-1);
+        float[] depth = new float[W * H];
+        int[] color = new int[W * H];
+        try (var view = readDepth.map(true, false)) { view.data().order(ByteOrder.nativeOrder()).asFloatBuffer().get(depth); }
+        try (var view = readColor.map(true, false)) {
+            var shorts = view.data().order(ByteOrder.nativeOrder()).asShortBuffer();
+            for (int i = 0; i < W * H; i++) {
+                int c = 0;
+                for (int j = 0; j < 3; j++) c = c << 8 | Math.clamp(Math.round(Float.float16ToFloat(shorts.get(4 * i + j)) * 255), 0, 255);
+                color[i] = c;
+            }
+        }
+        return new Image(depth, color);
+    }
+
+    static void write(Path file, int[] color) throws Exception {
+        BufferedImage image = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < H; y++) image.setRGB(0, H - 1 - y, W, 1, color, y * W, W);
+        javax.imageio.ImageIO.write(image, "png", file.toFile());
+    }
+
+    static final double[][] JITTER = {{.125, -.375}, {-.125, .375}, {.625, .125}, {.375, -.625}, {-.625, .625}, {-.875, -.125}, {.375, -.875}, {.875, .875}};
+
+    static void place(double x, double y, double z, double pitch, double yaw, int frame, boolean jitter, float share) {
+        Camera.at = new Vec3(x, y, z);
+        CapturedRenderingState.INSTANCE.view = new Matrix4f().rotateX((float) Math.toRadians(pitch)).rotateY((float) Math.toRadians(yaw));
+        DHCompat.projection = new Matrix4f().setPerspective((float) Math.toRadians(70), W / (float) H, 40, 3600);
+        screen = new Matrix4f(DHCompat.projection).mul(CapturedRenderingState.INSTANCE.view);
+        var d = IRIS.uniforms.data;
+        d.putFloat(0, jitter ? (float) (JITTER[frame % 8][0] * 0.6 / W) : 0).putFloat(4, jitter ? (float) (JITTER[frame % 8][1] * 0.6 / H) : 0);
+        d.putFloat(8, share).putFloat(12, share);
+    }
+
+    /** Position of a depth along the view, in blocks. */
+    static double distance(float d) { return 40.0 * 3600 / (d * (3600 - 40) + 40); }
+
+    static double[] compare(Image real, Image test, int[] marks) {
+        double missing = 0, extra = 0, wrong = 0, color = 0;
+        // Upscaling leaves the rest of the textures unused.
+        float share = IRIS.uniforms.data.getFloat(8);
+        for (int i = 0; i < W * H; i++) {
+            if (i % W >= (int) (W * share) || i / W >= (int) (H * share)) continue;
+            boolean a = real.depth[i] > 0, b = test.depth[i] > 0;
+            int mark = 0;
+            if (a && !b) { missing++; mark = 0xff0000; }
+            else if (!a && b) { extra++; mark = 0xffff00; }
+            else if (a && Math.abs(distance(real.depth[i]) / distance(test.depth[i]) - 1) > 0.05) { wrong++; mark = 0x00ffff; }
+            int e = 0;
+            for (int s = 0; s < 24; s += 8) e += Math.abs((real.color[i] >> s & 255) - (test.color[i] >> s & 255));
+            color += e / 3.0;
+            if (marks != null) marks[i] = mark != 0 ? mark : (real.color[i] >> 1 & 0x7f7f7f);
+        }
+        double n = W * H / 100.0;
+        return new double[]{missing / n, extra / n, wrong / n, color / (W * H)};
+    }
+
+    public static void main(String[] a) throws Exception {
+        var backend = new com.mojang.renderpearl.backend.vulkan.VulkanBackend();
+        if (!org.lwjgl.sdl.SDLInit.SDL_Init(org.lwjgl.sdl.SDLInit.SDL_INIT_VIDEO)) throw new Error(org.lwjgl.sdl.SDLError.SDL_GetError());
+        backend.loadLibrary();
+        device = backend.createDevice("scene", 1, new GpuDebugOptions(1, true, true, false, false));
+        System.out.println(device.getDeviceInfo().name() + ", " + device.getDeviceInfo().backendName());
+        RenderSystem.initRenderer(device);
+        int usage = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST;
+        TARGET.colors = new ArrayList<>();
+        var formats = List.of(GpuFormat.RGBA16_FLOAT, GpuFormat.RGBA16_UNORM, GpuFormat.RGBA16_UNORM);
+        for (var format : formats) TARGET.colors.add(device.createTextureView(device.createTexture("color", usage, format, W, H, 1, 1)));
+        TARGET.depth = device.createTextureView(device.createTexture("depth", usage, GpuFormat.D32_FLOAT, W, H, 1, 1));
+        readColor = device.createBuffer(() -> "read", GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST, (long) W * H * 8);
+        readDepth = device.createBuffer(() -> "read", GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST, (long) W * H * 4);
+        var b = RenderPassLayout.builder("terrain");
+        var sub = b.withSubpass("terrain");
+        for (var format : formats) sub.withColorAttachment(b.withAttachment(format));
+        sub.withDepthAttachment(b.withAttachment(GpuFormat.D32_FLOAT));
+        layout = b.build();
+        var name = Identifier.fromNamespaceAndPath("scene", "terrain");
+        var description = RenderPipeline.builder().withLocation(name).withVertexShader(name).withFragmentShader(name)
+            .withBindGroupLayout(BindGroupLayout.builder().withUniform("Section", UniformType.UNIFORM_BUFFER).build())
+            .withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false)
+            .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true));
+        for (int i = 0; i < 3; i++) description.withColorTargetState(i, ColorTargetState.DEFAULT);
+        pipeline = RenderSystem.getPipelineBuilder().compilePipeline(description.build(), layout.subpass(0), new ShaderSource() {
+            public String getShader(Identifier n, ShaderType t) { return t == ShaderType.VERTEX ? VERTEX : FRAGMENT; }
+            public ShaderSource.CachedIncludeSource getInclude(Identifier n) { return null; }
+            public void close() { }
+        }).finishCompile();
+        for (int x = -4096; x < 4096; x += 1024) for (int z = -4096; z < 4096; z += 1024) split(x, z, 4);
+
+        Path out = Path.of(a[0]);
+        Files.createDirectories(out);
+        // speed in blocks per second, turn in degrees per second, share of the resolution
+        Object[][] moves = {{"still", 0., 0., 1f}, {"walk", 4.3, 0., 1f}, {"sprint", 5.6, 0., 1f}, {"look around", 0., 40., 1f},
+            {"walk and turn", 4.3, 60., 1f}, {"fast turn", 0., 180., 1f}, {"creative flight", 10.9, 0., 1f},
+            {"elytra", 30., 0., 1f}, {"upscaled walk", 4.3, 0., 0.67f}};
+        System.out.println("percent of the screen: missing terrain, terrain instead of sky, wrong distance | color error 0-255 | vertices drawn");
+        for (Object[] move : moves) {
+            if (a.length > 1 && !List.of(a).subList(1, a.length).contains((String) move[0])) continue;
+            HorizonCache.pipelineDeleted();
+            double speed = (double) move[1] / 60, turn = (double) move[2] / 60;
+            float share = (float) move[3];
+            double[] sum = new double[4], base = new double[4], worst = new double[4];
+            long all = 0, some = 0;
+            int reused = 0, frames = 11;
+            Image previous = null;
+            for (int i = 0; i < frames; i++) {
+                // Sideways and a little forwards, which shows the most parallax.
+                place(i * speed * 0.8, 118, -i * speed * 0.6, 8, 20 + i * turn, i, true, share);
+                Image real = frame(false);
+                long full = drawn;
+                Image test = frame(true);
+                all += full;
+                some += drawn;
+                if (drawn < full) {
+                    int[] marks = new int[W * H];
+                    double[] result = compare(real, test, marks);
+                    reused++;
+                    for (int j = 0; j < 4; j++) sum[j] += result[j];
+                    if (result[0] + result[1] + result[2] >= worst[0] + worst[1] + worst[2]) {
+                        worst = result;
+                        String file = ((String) move[0]).replaceAll("[^a-z0-9]+", "_");
+                        write(out.resolve(file + "_real.png"), real.color);
+                        write(out.resolve(file + "_reused.png"), test.color);
+                        write(out.resolve(file + "_marks.png"), marks);
+                    }
+                }
+                if (i == 0) {
+                    // The same place with another offset of the anti-aliasing, to know what is normal.
+                    place(0, 118, 0, 8, 20, 1, true, share);
+                    base = compare(real, frame(false), null);
+                }
+            }
+            int n = Math.max(1, reused);
+            System.out.printf("%-20s reused %2d of %d: %.3f %.3f %.3f | %.2f | %3.0f %%   worst %.3f %.3f %.3f   (two normal frames: %.3f %.3f %.3f | %.2f)%n",
+                move[0], reused, frames, sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n, 100.0 * some / all, worst[0], worst[1],
+                worst[2], base[0], base[1], base[2], base[3]);
+        }
+        System.exit(0);
+    }
+}

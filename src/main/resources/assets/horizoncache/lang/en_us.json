@@ -1,0 +1,18 @@
+{
+  "horizoncache.page": "Distant terrain",
+  "horizoncache.enabled": "Reuse distant terrain",
+  "horizoncache.enabled.tooltip": "Draws distant terrain of Distant Horizons only in some frames, and moves the saved image to the right place in the others.",
+  "horizoncache.start": "Start distance",
+  "horizoncache.start.tooltip": "Terrain beyond this distance is reused. Closer terrain is drawn in every frame. Less is faster, more is safer. Never starts within the normal render distance.",
+  "horizoncache.start.value": "%s blocks",
+  "horizoncache.frames": "Draw again every",
+  "horizoncache.frames.tooltip": "How many frames share one image. More is faster, but the frame that draws everything stands out more. With 1, nothing is reused.",
+  "horizoncache.frames.value": "%s frames",
+  "horizoncache.pixels": "Allowed movement",
+  "horizoncache.pixels.tooltip": "Draws distant terrain earlier once moving has shifted it by this many pixels. Lower it if you see marks at the edges of hills while flying.",
+  "horizoncache.pixels.value": "%s px",
+  "horizoncache.measure": "Write times to the log",
+  "horizoncache.measure.tooltip": "Every 10 seconds, writes how long the graphics card needs for the terrain of Distant Horizons. Also works with reusing switched off, to compare.",
+  "horizoncache.show": "Show what is reused",
+  "horizoncache.show.tooltip": "Colours everything that comes from the saved image purple. Only for testing."
+}

@@ -1,0 +1,18 @@
+{
+  "horizoncache.page": "Terreno lejano",
+  "horizoncache.enabled": "Reutilizar terreno lejano",
+  "horizoncache.enabled.tooltip": "Dibuja el terreno lejano de Distant Horizons solo en algunos fotogramas. En los demás recoloca la imagen guardada.",
+  "horizoncache.start": "Distancia de inicio",
+  "horizoncache.start.tooltip": "El terreno más lejos que esto se reutiliza. El más cercano se dibuja en cada fotograma. Menos es más rápido; más es más seguro. Nunca empieza dentro de la distancia de renderizado normal.",
+  "horizoncache.start.value": "%s bloques",
+  "horizoncache.frames": "Volver a dibujar cada",
+  "horizoncache.frames.tooltip": "Cuántos fotogramas comparten una imagen. Más es más rápido, pero se nota más el fotograma que lo dibuja todo. Con 1 no se reutiliza nada.",
+  "horizoncache.frames.value": "%s fotogramas",
+  "horizoncache.pixels": "Movimiento permitido",
+  "horizoncache.pixels.tooltip": "Vuelve a dibujar antes si al moverte algo se ha desplazado estos píxeles. Bájalo si ves marcas en los bordes de las colinas al volar.",
+  "horizoncache.pixels.value": "%s px",
+  "horizoncache.measure": "Escribir tiempos en el registro",
+  "horizoncache.measure.tooltip": "Cada 10 segundos escribe cuánto tarda la gráfica con el terreno de Distant Horizons. También funciona con la reutilización apagada, para comparar.",
+  "horizoncache.show": "Mostrar lo reutilizado",
+  "horizoncache.show.tooltip": "Colorea de morado todo lo que sale de la imagen guardada. Solo para comprobar."
+}

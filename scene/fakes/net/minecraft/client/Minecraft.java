@@ -1,0 +1,2 @@
+package net.minecraft.client;
+public class Minecraft { private static final Minecraft IT = new Minecraft(); public final net.minecraft.client.renderer.GameRenderer gameRenderer = new net.minecraft.client.renderer.GameRenderer(); public final Options options = new Options(); public net.minecraft.client.multiplayer.ClientLevel level = new net.minecraft.client.multiplayer.ClientLevel(); public static Minecraft getInstance() { return IT; } }

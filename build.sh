@@ -1,0 +1,15 @@
+#!/bin/sh
+# Builds the mod with a plain JDK 21 or newer and joml-1.10.8.jar from Maven Central.
+# "stubs" and "stubs-mods" hold the few signatures of the game and of other mods that the compiler needs.
+set -eu
+cd "$(dirname "$0")"
+joml=${1:?usage: build.sh PATH_TO_joml-1.10.8.jar}
+rm -rf build
+mkdir -p build/classes build/test
+javac --release 21 -implicit:none -nowarn -proc:none -d build/classes -cp "$joml" -sourcepath stubs:stubs-mods \
+    $(find src/main/java -name '*.java')
+javac --release 21 -implicit:none -nowarn -proc:none -d build/test -cp "build/classes:$joml" -sourcepath stubs:stubs-mods \
+    $(find src/test/java -name '*.java')
+java -cp "build/classes:build/test:$joml" io.github.horizoncache.ScheduleTest
+cp -r src/main/resources/. build/classes/
+jar --create --file build/horizon-cache-0.1.0.jar -C build/classes . -C . LICENSE

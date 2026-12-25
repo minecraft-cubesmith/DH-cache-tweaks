@@ -1,0 +1,58 @@
+package io.github.horizoncache;
+
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import net.caffeinemc.mods.sodium.api.config.ConfigEntryPoint;
+import net.caffeinemc.mods.sodium.api.config.option.ControlValueFormatter;
+import net.caffeinemc.mods.sodium.api.config.option.Range;
+import net.caffeinemc.mods.sodium.api.config.structure.ConfigBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.OptionBuilder;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+
+/** Adds the settings to the video settings of Sodium. */
+public final class SettingsPage implements ConfigEntryPoint {
+    private static final String ID = "horizoncache";
+
+    @Override
+    public void registerConfigLate(ConfigBuilder builder) {
+        Settings settings = HorizonCache.SETTINGS;
+        settings.refresh(System.nanoTime());
+        builder.registerOwnModOptions().addPage(builder.createOptionPage()
+            .setName(Component.translatable("horizoncache.page"))
+            .addOptionGroup(builder.createOptionGroup()
+                .addOption(flag(builder, "enabled", true, value -> settings.enabled = value, () -> settings.enabled))
+                .addOption(number(builder, "start", 256, 128, 1024, 64, value -> settings.start = value,
+                    () -> settings.start))
+                .addOption(number(builder, "frames", 5, 1, 15, 2, value -> settings.frames = value,
+                    () -> settings.frames))
+                .addOption(number(builder, "pixels", 3, 1, 10, 1, value -> settings.pixels = value,
+                    () -> settings.pixels)))
+            .addOptionGroup(builder.createOptionGroup()
+                .addOption(flag(builder, "measure", false, value -> settings.measure = value, () -> settings.measure))
+                .addOption(flag(builder, "show", false, value -> settings.show = value, () -> settings.show))));
+    }
+
+    private static OptionBuilder flag(ConfigBuilder builder, String key, boolean fallback, Consumer<Boolean> save,
+                                      Supplier<Boolean> load) {
+        return builder.createBooleanOption(Identifier.fromNamespaceAndPath(ID, key))
+            .setName(Component.translatable("horizoncache." + key))
+            .setTooltip(Component.translatable("horizoncache." + key + ".tooltip"))
+            .setStorageHandler(HorizonCache.SETTINGS::save)
+            .setDefaultValue(fallback)
+            .setBinding(save, load);
+    }
+
+    private static OptionBuilder number(ConfigBuilder builder, String key, int fallback, int low, int high, int step,
+                                        Consumer<Integer> save, Supplier<Integer> load) {
+        ControlValueFormatter formatter = value -> Component.translatable("horizoncache." + key + ".value", value);
+        return builder.createIntegerOption(Identifier.fromNamespaceAndPath(ID, key))
+            .setName(Component.translatable("horizoncache." + key))
+            .setTooltip(Component.translatable("horizoncache." + key + ".tooltip"))
+            .setStorageHandler(HorizonCache.SETTINGS::save)
+            .setDefaultValue(fallback)
+            .setRange(new Range(low, high, step))
+            .setValueFormatter(formatter)
+            .setBinding(save, load);
+    }
+}
