@@ -273,7 +273,7 @@ public final class HorizonCache {
         SKIPPED.clear();
         kind = UNCHANGED;
         startTimer();
-        if (broken || !SETTINGS.enabled || SETTINGS.interval == 0) {
+        if (broken || !SETTINGS.enabled || SETTINGS.shortest() == 0) {
             forget();
             return;
         }
@@ -417,8 +417,8 @@ public final class HorizonCache {
         double start = start();
         double height = Minecraft.getInstance().level.getHeight();
         long time = clock.getAsLong();
-        Schedule.Limits limits = new Schedule.Limits(SETTINGS.interval * 10_000_000L, SETTINGS.needed, SETTINGS.pixels,
-            start, shadowsAreNew && SETTINGS.takeTurns);
+        Schedule.Limits limits = new Schedule.Limits(SETTINGS.shortest() * 10_000_000L, SETTINGS.automatic(),
+            SETTINGS.pixels, start, shadowsAreNew && SETTINGS.takeTurns);
         boolean reuse = SCHEDULE.canReuse(pipeline, NOW, LIGHT, time, limits);
 
         List<Object> distant = new ArrayList<>();
@@ -656,10 +656,11 @@ public final class HorizonCache {
             return;
         }
         double each = 1e6 * summaryFrames;
-        System.out.printf(Locale.ROOT, "[Horizon Cache] Per frame, in million vertices: %.2f in %.0f buffers left out "
-            + "because chunks cover them, %.2f of water sent%s%n", coveredVertices / each,
+        // The log of the game only gets whole lines from println.
+        System.out.println(String.format(Locale.ROOT, "[Horizon Cache] Per frame, in million vertices: %.2f in %.0f buffers left out "
+            + "because chunks cover them, %.2f of water sent%s", coveredVertices / each,
             (double) coveredBuffers / summaryFrames, drawnWater / each, waterVertices == 0 ? ", no image of the water"
-                : String.format(Locale.ROOT, " instead of %.2f", waterVertices / each));
+                : String.format(Locale.ROOT, " instead of %.2f", waterVertices / each)));
         lastSummary = now;
         summaryFrames = 0;
         coveredVertices = 0;

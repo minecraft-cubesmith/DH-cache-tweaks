@@ -67,6 +67,18 @@ public final class Light {
 
     /** Whether the terrain looks different in this light. */
     public boolean differs(Light other) {
+        return differs(other, 1, 1);
+    }
+
+    /**
+     * Whether something sudden has happened, like leaving the water or another time of the day. The usual way of
+     * the sun stays below this for 40 seconds.
+     */
+    public boolean jumps(Light other) {
+        return differs(other, 25, 5);
+    }
+
+    private boolean differs(Light other, double sunTimes, double times) {
         int next = 0;
         for (Value value : VALUES) {
             for (int i = 0; i < value.size; i++) {
@@ -76,7 +88,8 @@ public final class Light {
                     // The angle goes from 0 to 1 and starts again.
                     difference = Math.min(difference, Math.abs(1 - difference));
                 }
-                if (!(difference <= value.limit)) {
+                double factor = value.whole ? 1 : value.limit == SUN || value.name.equals("lightDir") ? sunTimes : times;
+                if (!(difference <= factor * value.limit)) {
                     return true;
                 }
             }

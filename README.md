@@ -5,7 +5,7 @@ A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant
 draws the distant part only when something has changed, and reuses its image otherwise. What it does
 draw needs fewer vertices, because faces that point away from you are not sent.
 
-**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. 0.6.0 did as well. 0.8.0 did too. What is new in 0.9.0 has not. No frame rates have been compared. See "What was tested".
+**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. 0.6.0 did as well. 0.8.0 and 0.9.0 did too. What is new in 0.10.0 has not. No frame rates have been compared. See "What was tested".
 
 ## What happens in a frame
 
@@ -28,6 +28,11 @@ With `only_if_needed`, distant terrain is drawn again only if
 - the window or the shader pack has changed.
 
 Without it, or if a pack does not have `sunAngle`, it is drawn again after `seconds`.
+
+`refresh_seconds` sets a fixed rate instead, from 20 times per second to once in 30 seconds. An image is still used
+for at least three frames, so 20 per second needs 60 frames per second. Moving, a zoom, missing terrain and sudden
+changes of the light, like leaving the water, draw it again earlier. Terrain that Distant Horizons has replaced waits
+for one second at most. A slow rate makes the light of the distance change in larger steps.
 
 The mod Shadow Pause saves the shadows of the terrain in a similar way, and the sun makes both draw again.
 With `take_turns`, distant terrain waits for the next frame if the shadows have just been drawn. It never
@@ -101,6 +106,7 @@ file apply within a second.
 |---|---|---|
 | `enabled` | `true` | Off means that Iris works as usual |
 | `start_blocks` | `256` | Terrain beyond this is reused, 128 to 1024. Never less than the render distance |
+| `refresh_seconds` | `auto` | How often terrain and water are drawn again. `auto` uses the next two settings. 0.05 to 30 is a fixed rate |
 | `only_if_needed` | `true` | Draw again only if something has changed |
 | `seconds` | `0.10` | Shortest time between two redraws without a movement, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
 | `pixels` | `10` | Draw again after this much movement on the screen, 1 to 24. 3, the default up to 0.5.0, becomes 10 |
@@ -128,6 +134,9 @@ water was sent.
   fails, the mod says so in the log and switches itself off.
 
 ## What was tested
+
+The fixed refresh rates of 0.10.0 are tested with one simulated minute each, and ran in the scene below: with 0.2 s
+there were 5 redraws in one second, with `auto` one.
 
 The water ran in the scene that is described below, with trees, hills and chunks in front of it. Every frame was
 compared with one that draws all water:

@@ -99,6 +99,41 @@ public final class ScheduleTest {
             && !schedule.keepsCamera(), "after a movement, the camera of now is used");
     }
 
+    /** A rate that somebody has chosen. */
+    private static void checkRates() {
+        for (int hundredths : Settings.REFRESH) {
+            if (hundredths == 0) {
+                continue;
+            }
+            Schedule schedule = drawn(view(100, 0));
+            Light old = LIGHT;
+            int redraws = 0;
+            for (int frame = 1; frame <= 60 * 60; frame++) {
+                long time = START + frame * 1_000_000_000L / 60;
+                // The sun needs 20 minutes for a day.
+                Light now = light(0.2 + frame / 60.0 / 1200, 0);
+                Schedule.Limits limits = new Schedule.Limits(hundredths * 10_000_000L, false, 3, 256, false);
+                if (schedule.canReuse(OWNER, view(100, 0), now, time, limits)) {
+                    schedule.reused();
+                } else {
+                    check(schedule.cause() == Schedule.Cause.AGE && schedule.keepsCamera(), "only the time counts");
+                    schedule.drawnAgain(OWNER, now, time);
+                    redraws++;
+                }
+            }
+            double wanted = 6000.0 / hundredths;
+            check(redraws >= 0.78 * wanted - 1 && redraws <= wanted, hundredths + " gives " + redraws + " in a minute");
+        }
+        Schedule.Limits slow = new Schedule.Limits(30_000_000_000L, false, 3, 256, false);
+        check(used().canReuse(OWNER, view(100, 0), light(0.21, 0), START + 10 * TENTH, slow), "the sun waits");
+        Schedule schedule = used();
+        check(!schedule.canReuse(OWNER, view(100, 0), light(0.7, 0), START + 2 * TENTH, slow)
+            && schedule.cause() == Schedule.Cause.LIGHT, "another time of the day does not");
+        check(!used().canReuse(OWNER, view(102, 0), LIGHT, START + 1, slow), "nor does a movement");
+        check(used().isComplete(0, true, START + 5 * TENTH, slow) && !used().isComplete(0, true, START + 11 * TENTH, slow),
+            "other terrain waits for a second at most");
+    }
+
     /** A frame that has drawn the shadows again. */
     private static void checkTurns() {
         Light other = light(0.21, 0);
@@ -314,6 +349,22 @@ public final class ScheduleTest {
         Settings limited = new Settings(file);
         limited.refresh(0);
         check(limited.interval == 100, "one second is the most");
+        check(limited.refresh == 0 && limited.automatic() && limited.shortest() == 100, "automatic by default");
+        String[][] rates = {{"auto", "0"}, {"0", "0"}, {"0.01", "5"}, {"0.1", "10"}, {"4", "300"}, {"5", "500"}, {"99", "3000"}};
+        for (String[] pair : rates) {
+            Files.writeString(file, "refresh_seconds=" + pair[0] + "\nseconds=0\n");
+            Settings fixed = new Settings(file);
+            fixed.refresh(0);
+            check(fixed.refresh == Integer.parseInt(pair[1]), pair[0] + " seconds became " + fixed.refresh);
+            check(fixed.automatic() == (fixed.refresh == 0) && fixed.shortest() == fixed.refresh, "the fixed rate wins");
+            fixed.save();
+            Settings same = new Settings(file);
+            same.refresh(0);
+            check(same.refresh == fixed.refresh, "the rate is saved");
+        }
+        for (int i = 0; i < Settings.REFRESH.length; i++) {
+            check(Settings.refreshStep(Settings.REFRESH[i]) == i, "every step of the menu is found again");
+        }
     }
 
     public static void main(String[] arguments) throws Exception {
@@ -321,6 +372,7 @@ public final class ScheduleTest {
         checkLight();
         checkMissing();
         checkTurns();
+        checkRates();
         checkMatrices();
         checkCoverage();
         checkSettings();

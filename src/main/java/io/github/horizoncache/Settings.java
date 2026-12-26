@@ -15,6 +15,8 @@ public final class Settings {
     /** The menu has steps of this many hundredths of a second. */
     static final int STEP = 5;
     static final int LONGEST = 100;
+    /** What the menu offers for a fixed refresh, in hundredths of a second. 0 redraws when something changes. */
+    static final int[] REFRESH = {0, 5, 10, 20, 25, 50, 100, 200, 300, 500, 1000, 2000, 3000};
 
     private final Path file;
     private FileTime modified;
@@ -26,6 +28,8 @@ public final class Settings {
     /** Hundredths of a second. */
     public int interval = 10;
     public int pixels = 10;
+    /** One of {@link #REFRESH}. */
+    public int refresh = 0;
     public boolean steady = true;
     public boolean needed = true;
     public boolean takeTurns = true;
@@ -63,6 +67,28 @@ public final class Settings {
         }
     }
 
+    /** Shortest time between two redraws without a movement, in hundredths of a second. 0 is every frame. */
+    int shortest() {
+        return refresh > 0 ? refresh : interval;
+    }
+
+    /** Whether to draw again only if something has changed. */
+    boolean automatic() {
+        return refresh == 0 && needed;
+    }
+
+    /** Where a time is in the list of the menu, or the closest one. */
+    static int refreshStep(int hundredths) {
+        int best = 0;
+        for (int i = 0; i < REFRESH.length; i++) {
+            if (Math.abs(REFRESH[i] - hundredths) < Math.abs(REFRESH[best] - hundredths)) {
+                best = i;
+            }
+        }
+        // Only "auto" and 0 mean automatic.
+        return hundredths > 0 ? Math.max(best, 1) : 0;
+    }
+
     /** Writes the current values. */
     public void save() {
         try {
@@ -76,6 +102,11 @@ public final class Settings {
                 # Terrain of Distant Horizons beyond this many blocks is saved. Terrain within
                 # the normal render distance never is.
                 start_blocks=%d
+
+                # How often the saved terrain and water are drawn again. auto uses the two settings below.
+                # A number of seconds is a fixed rate instead: 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 3, 5, 10,
+                # 20 or 30. Moving still draws them again when needed.
+                refresh_seconds=%s
 
                 # Draws the terrain again only if the light or the terrain has changed, or if you have
                 # moved. Without this, it is drawn again after the time below.
@@ -120,7 +151,7 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, takeTurns, water,
+                """.formatted(enabled, start, refresh == 0 ? "auto" : seconds(refresh), needed, seconds(interval), pixels, steady, takeTurns, water,
                     skipHidden, skipCovered, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
@@ -135,6 +166,7 @@ public final class Settings {
         }
         int newStart = number(values, "start_blocks", start, 128, 1024);
         int newInterval = interval(values);
+        int newRefresh = refresh(values);
         int newPixels = number(values, "pixels", pixels, 1, 24);
         int newPlants = number(values, "plants_blocks", plants, 0, 1024);
         steady = flag(values, "steady", steady);
@@ -150,9 +182,19 @@ public final class Settings {
         start = newStart / 64 * 64;
         plants = newPlants / 64 * 64;
         interval = newInterval;
+        refresh = newRefresh;
         // Up to version 0.5.0, 3 was the default. It drew again more often than anyone can see.
         boolean old = !values.containsKey("only_if_needed") && newPixels == 3;
         pixels = old ? 10 : newPixels;
+    }
+
+    private int refresh(Properties values) {
+        String text = values.getProperty("refresh_seconds");
+        if (text == null) {
+            return refresh;
+        }
+        return text.trim().equalsIgnoreCase("auto") ? 0
+            : REFRESH[refreshStep((int) Math.clamp(Math.round(Double.parseDouble(text.trim()) * 100), 0, 3000))];
     }
 
     private int interval(Properties values) {

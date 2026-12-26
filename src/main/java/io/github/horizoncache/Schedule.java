@@ -38,6 +38,10 @@ public final class Schedule {
     static final long STILL = 100_000_000L;
     /** Shader packs may calculate their light with a delay, so an image never becomes older. */
     static final long OLDEST = 10_000_000_000L;
+    /** Other terrain never waits longer than this, even if the image is refreshed less often. */
+    static final long LONGEST_CHANGED = 1_000_000_000L;
+    /** The same for sudden changes of the light. */
+    static final long LONGEST_JUMP = 100_000_000L;
 
     /**
      * How long the image is good enough.
@@ -98,7 +102,11 @@ public final class Schedule {
             cause = Cause.MOVED;
             return false;
         }
-        if (!mayChange(time, limits)) {
+        if (!limits.needed && light.known() && mayChange(time, limits, LONGEST_JUMP) && light.jumps(this.light)) {
+            cause = Cause.LIGHT;
+            return false;
+        }
+        if (!mayChange(time, limits, limits.interval)) {
             return true;
         }
         if (!limits.needed || !light.known()) {
@@ -122,8 +130,8 @@ public final class Schedule {
      * Whether the image is old enough for another one without a movement. This also keeps it for two
      * frames if a single frame already takes longer than the interval, and for one more in a busy frame.
      */
-    private boolean mayChange(long time, Limits limits) {
-        return !limits.busy && time - birth >= limits.interval && age >= 2;
+    private boolean mayChange(long time, Limits limits, long longest) {
+        return !limits.busy && time - birth >= Math.min(limits.interval, longest) && age >= 2;
     }
 
     /**
@@ -138,7 +146,7 @@ public final class Schedule {
             cause = Cause.MISSING;
             return false;
         }
-        if (changed && mayChange(time, limits)) {
+        if (changed && mayChange(time, limits, LONGEST_CHANGED)) {
             cause = Cause.CHANGED;
             return false;
         }

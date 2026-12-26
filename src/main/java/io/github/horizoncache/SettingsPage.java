@@ -24,6 +24,7 @@ public final class SettingsPage implements ConfigEntryPoint {
                 .addOption(flag(builder, "enabled", true, value -> settings.enabled = value, () -> settings.enabled))
                 .addOption(number(builder, "start", 256, 128, 1024, 64, value -> settings.start = value,
                     () -> settings.start))
+                .addOption(refresh(builder, settings))
                 .addOption(flag(builder, "needed", true, value -> settings.needed = value, () -> settings.needed))
                 .addOption(number(builder, "interval", 10, 0, Settings.LONGEST, Settings.STEP,
                     value -> settings.interval = value, () -> settings.interval))
@@ -53,6 +54,23 @@ public final class SettingsPage implements ConfigEntryPoint {
             .setStorageHandler(HorizonCache.SETTINGS::save)
             .setDefaultValue(fallback)
             .setBinding(save, load);
+    }
+
+    private static OptionBuilder refresh(ConfigBuilder builder, Settings settings) {
+        ControlValueFormatter formatter = step -> {
+            int hundredths = Settings.REFRESH[step];
+            return hundredths == 0 ? Component.translatable("horizoncache.refresh.auto")
+                : hundredths <= 100 ? Component.translatable("horizoncache.refresh.fast", 100 / hundredths)
+                : Component.translatable("horizoncache.refresh.slow", hundredths / 100);
+        };
+        return builder.createIntegerOption(Identifier.fromNamespaceAndPath(ID, "refresh"))
+            .setName(Component.translatable("horizoncache.refresh"))
+            .setTooltip(Component.translatable("horizoncache.refresh.tooltip"))
+            .setStorageHandler(HorizonCache.SETTINGS::save)
+            .setDefaultValue(0)
+            .setRange(new Range(0, Settings.REFRESH.length - 1, 1))
+            .setValueFormatter(formatter)
+            .setBinding(step -> settings.refresh = Settings.REFRESH[step], () -> Settings.refreshStep(settings.refresh));
     }
 
     private static OptionBuilder number(ConfigBuilder builder, String key, int fallback, int low, int high, int step,
