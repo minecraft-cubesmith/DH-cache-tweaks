@@ -5,7 +5,7 @@ A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant
 draws the distant part only in some frames, and reuses its image in the others. What it does
 draw needs fewer vertices, because faces that point away from you are not sent.
 
-**Experimental.** Version 0.1.0 ran in the game. What is new in 0.4.0 has not, and no frame
+**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 did too. What is new in 0.5.0 has not, and no frame
 rates have been measured. See "What was tested".
 
 ## What happens in a frame
@@ -37,7 +37,14 @@ freezes one offset, so with each redraw distant faces changed between light and 
 With `steady`, the offset is set to zero while the image is drawn, and set back afterwards. If you
 stand still, every redraw gives the same image. This needs no extra pass and no extra memory
 (0.3.0 averaged several images instead, which is gone). Distant terrain gets no anti-aliasing
-in return, so its edges are a bit more jagged. While you move, redraws still differ.
+in return, so its edges are a bit more jagged.
+
+While you move, the pixels of each redraw still hit other places. With `keep`, a pixel of the new
+image is replaced by the one that the last image has of the same place, if the new image has that
+distance and that colour within two pixels. Changed terrain and changed light fail this check and
+show up at once. Nothing is averaged. Outlines are always new, and one of 32 pixels is renewed in
+each redraw, because copying moves pixels a little. This is one full-screen pass per redraw and
+about 17 MB at 1600 x 900. It ends 32 redraws after you stop, and pauses while you zoom.
 
 ## Fewer vertices
 
@@ -69,6 +76,7 @@ file apply within a second.
 | `seconds` | `0.10` | Draw again after this time, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
 | `pixels` | `3` | Draw again after this much movement on the screen, 1 to 10 |
 | `steady` | `true` | Draw the image without the offset for anti-aliasing |
+| `keep` | `true` | While you move, keep pixels that are still right. Needs `steady` |
 | `skip_hidden_faces` | `true` | Do not send faces that point away from you |
 | `plants_blocks` | `0` | Distant plants up to this distance, 64 to 1024. 0 is no limit |
 | `measure` | `false` | Writes GPU times to the log every 10 seconds, also with `enabled=false` |
@@ -98,18 +106,20 @@ arrived at the render pass.
 `scene/scene.sh` runs the mod with the real graphics code of Minecraft 26.4.1 (Vulkan, with
 validation layers), on a software driver, without a window. Iris and Distant Horizons are
 replaced by small stand-ins and the terrain is made up. It compares each reused frame with
-one that draws everything. "stability" compares redraws from the same place:
-the share of reused terrain that changes visibly.
+one that draws everything. "moving" compares redraws while the
+camera moves, following each place on the terrain: the share of distant terrain that changes visibly.
 
-| | `steady=false` | `steady=true` | Without the mod, per frame |
+| | 0.3.0 without `smooth` | `steady` | `steady` and `keep` |
 |---|---|---|---|
-| Still | 8.17 % | 0.06 % | 0.10 % |
-| Still, zoomed 4 times | 1.52 % | 0.02 % | 0.03 % |
-| Walking | 8.64 % | 3.15 % | 0.28 % |
-| Walking, zoomed 4 times | 2.25 % | 1.51 % | 0.54 % |
+| Still | 8.9 % | 0.06 % | 0.06 % |
+| Walking | 9.5 % | 3.2 % | 0.9 % |
+| Flying, 11 blocks per second | 10.0 % | 5.5 % | 1.5 % |
+| Turning, 15 degrees per second | 13.5 % | 11.7 % | 1.9 % |
+| Turning, 60 degrees per second | 15.2 % | 13.4 % | 1.3 % |
+| Walking and turning | 13.2 % | 11.2 % | 1.3 % |
 
-What is left while standing still is where the image meets terrain that is drawn in every frame.
-The flicker in the game has not been compared yet.
+"sunset" switches the sun off in one frame while the camera moves. The first redraw afterwards had
+no pixel left with the old light.
 
 ## Build
 

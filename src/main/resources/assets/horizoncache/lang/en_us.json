@@ -14,6 +14,8 @@
   "horizoncache.pixels.value": "%s px",
   "horizoncache.steady": "Redraw without flicker",
   "horizoncache.steady.tooltip": "Always draws distant terrain from the same position. Without this, the anti-aliasing of the shader pack moves the image a little for each redraw, and distant faces change between light and dark. Costs nothing, but distant edges look a bit more jagged.",
+  "horizoncache.keep": "No flicker while moving",
+  "horizoncache.keep.tooltip": "When you turn or walk, a redraw keeps the pixels that the last image already has of the same terrain, and only changes what is new or has other light. Nothing is averaged. Adds a light pass to each redraw while you move. Needs \"Redraw without flicker\".",
   "horizoncache.hidden": "Skip faces that point away",
   "horizoncache.hidden.tooltip": "Does not send the sides of distant terrain that you cannot see from where you are. Fewer vertices, same image.",
   "horizoncache.plants": "Distant plants up to",

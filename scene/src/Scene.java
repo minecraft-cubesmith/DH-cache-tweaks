@@ -46,7 +46,7 @@ public final class Scene {
         #version 330
         #extension GL_ARB_separate_shader_objects : require
         layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; };
-        layout(std140) uniform Frame { vec4 Jitter; };
+        layout(std140) uniform Frame { vec4 Jitter; vec4 Sun; };
         layout(location = 0) out vec3 scene;
         layout(location = 1) flat out vec3 normal;
         layout(location = 2) flat out vec3 tint;
@@ -97,6 +97,7 @@ public final class Scene {
         #version 330
         #extension GL_ARB_separate_shader_objects : require
         layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; };
+        layout(std140) uniform Frame { vec4 Jitter; vec4 Sun; };
         layout(location = 0) in vec3 scene;
         layout(location = 1) flat in vec3 normal;
         layout(location = 2) flat in vec3 tint;
@@ -105,7 +106,7 @@ public final class Scene {
         layout(location = 2) out vec4 c;
         void main() {
             if (length(scene.xz) < 192.0 - 16.0) discard;
-            vec3 light = vec3(0.35 + 0.65 * max(0.0, dot(normal, normalize(vec3(0.5, 0.8, 0.3)))));
+            vec3 light = vec3(0.35 + 0.65 * Sun.x * max(0.0, dot(normal, normalize(vec3(0.5, 0.8, 0.3)))));
             a = vec4(tint * light, 1.0);
             b = vec4(normal * 0.5 + 0.5, 1.0);
             c = vec4(1.0, 0.5, 0.25, 1.0);
@@ -142,6 +143,7 @@ public final class Scene {
     static long drawn;
     /** How much the camera enlarges the image. */
     static float zoom = 1;
+    static float sun = 1;
 
     static void split(int x, int z, int detail) {
         int size = 64 << detail;
@@ -245,6 +247,7 @@ public final class Scene {
         var d = IRIS.uniforms.data;
         d.putFloat(0, jitter ? (float) (JITTER[frame % 8][0] * 0.6 / W) : 0).putFloat(4, jitter ? (float) (JITTER[frame % 8][1] * 0.6 / H) : 0);
         d.putFloat(8, share).putFloat(12, share);
+        d.putFloat(16, sun);
         IRIS.uniforms.beginFrame();
     }
 
@@ -288,6 +291,65 @@ public final class Scene {
         return result;
     }
 
+    /** A picture with the place it was taken from. */
+    record Shot(float[] color, float[] depth, Matrix4f screen, Vec3 camera) {
+        static Shot of(float[] color, float[] depth) { return new Shot(color, depth, new Matrix4f(screen_()), Camera.at); }
+    }
+    static Matrix4f screen_() { return screen; }
+
+    /** Where the terrain of this pixel was in an earlier picture, or null. */
+    static float[] before(int i, float depth, Matrix4f back, Shot old, Vec3 camera) {
+        Vector4f p = new Vector4f(2 * (i % W + 0.5f) / W - 1, 2 * (i / W + 0.5f) / H - 1, 1 - 2 * depth, 1);
+        back.transform(p);
+        p.set((float) (p.x / p.w + camera.x - old.camera.x), (float) (p.y / p.w + camera.y - old.camera.y),
+            (float) (p.z / p.w + camera.z - old.camera.z), 1);
+        old.screen.transform(p);
+        float x = (p.x / p.w * 0.5f + 0.5f) * W - 0.5f, y = (p.y / p.w * 0.5f + 0.5f) * H - 0.5f;
+        return p.w > 0 && x > 2 && y > 2 && x < W - 3 && y < H - 3 ? new float[]{x, y} : null;
+    }
+
+    /** Anti-aliasing that follows the movement of the camera. */
+    static Shot settle(Shot old, Image image) {
+        float[] now = split(image.color), result = now.clone();
+        Matrix4f back = new Matrix4f(screen).invert();
+        if (old != null) for (int y = 1; y < H - 1; y++) for (int x = 1; x < W - 1; x++) {
+            int i = y * W + x;
+            float[] at = before(i, Math.max(image.depth[i], 1e-6f), back, old, Camera.at);
+            if (at == null) continue;
+            int u = (int) at[0], v = (int) at[1];
+            float s = at[0] - u, t = at[1] - v;
+            for (int c = 0; c < 3; c++) {
+                float low = 255, high = 0;
+                for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
+                    float near = now[3 * (i + b * W + a) + c];
+                    low = Math.min(low, near); high = Math.max(high, near);
+                }
+                int j = 3 * (v * W + u) + c;
+                float h = (old.color[j] * (1 - s) + old.color[j + 3] * s) * (1 - t)
+                    + (old.color[j + 3 * W] * (1 - s) + old.color[j + 3 * W + 3] * s) * t;
+                result[3 * i + c] = now[3 * i + c] + 0.93f * (Math.clamp(h, low, high) - now[3 * i + c]);
+            }
+        }
+        return Shot.of(result, image.depth);
+    }
+
+    /** Percent of distant terrain that has another colour than the same terrain had before. */
+    static double jump(Shot now, Shot old) {
+        Matrix4f back = new Matrix4f(now.screen).invert();
+        int n = 0, all = 0;
+        for (int i = 0; i < W * H; i++) {
+            if (now.depth[i] == 0 || distance(now.depth[i]) < 330) continue;
+            float[] at = before(i, now.depth[i], back, old, now.camera);
+            if (at == null) continue;
+            all++;
+            int j = Math.round(at[1]) * W + Math.round(at[0]);
+            float e = 0;
+            for (int c = 0; c < 3; c++) e += Math.abs(now.color[3 * i + c] - old.color[3 * j + c]);
+            if (e > 30) n++;
+        }
+        return 100.0 * n / Math.max(1, all);
+    }
+
     /** Percent of the terrain that changes by more than 30, added over the three colours. */
     static double changed(float[] a, float[] b, float[] depth) {
         int n = 0, all = 0;
@@ -310,6 +372,63 @@ public final class Scene {
      * How much each redraw changes the picture. If an image is kept for long, the anti-aliasing
      * settles on it, so two redraws are compared directly.
      */
+    static void moving(Path out, double speed, double turn, String name) throws Exception {
+        HorizonCache.pipelineDeleted();
+        Shot normal = null, shown = null, lastNormal = null, lastRaw = null, lastShown = null;
+        Image picture = null, ideal = null;
+        double raw = 0, seen = 0, usual = 0;
+        int n = 0, frames = 60;
+        for (int i = 0; i < frames; i++) {
+            place(i * speed / 60 * 0.8, 118, -i * speed / 60 * 0.6, 8, 20 + i * turn / 60, i, true, 1);
+            Image real = frame(false);
+            long full = drawn;
+            normal = settle(normal, real);
+            Image test = frame(true);
+            shown = settle(shown, test);
+            if (drawn == full) {
+                Shot now = Shot.of(split(test.color), test.depth);
+                if (i > 30) { raw += jump(now, lastRaw); seen += jump(shown, lastShown); usual += jump(normal, lastNormal); n++; }
+                lastRaw = now; lastShown = shown; lastNormal = normal;
+                picture = test;
+            }
+        }
+        double error = 0;
+        for (int i = 0; i < W * H; i++) if (normal.depth[i] > 0 && distance(normal.depth[i]) > 330)
+            for (int c = 0; c < 3; c++) error += Math.abs(shown.color[3 * i + c] - normal.color[3 * i + c]);
+        write(out.resolve(name.replace(' ', '_') + "_redrawn.png"), picture.color);
+        System.out.printf("%s: a redraw changes %.2f %% of the distant terrain, %.2f %% after anti-aliasing of 3 frames; without the mod %.2f %%; %d redraws; distance from without %.2f%n",
+            name, raw / n, seen / n, usual / n, n, error / 3 / W / H);
+    }
+
+    /** How much old light is left after the sun goes away in one frame, while the camera turns. */
+    static void sunset(Path out) throws Exception {
+        HorizonCache.pipelineDeleted();
+        int redraws = -1;
+        for (int i = 0; i < 60; i++) {
+            sun = i < 24 ? 1 : 0;
+            place(i * 4.3 / 60, 118, 0, 8, 20 + i * 0.25, i, true, 1);
+            IRIS.uniforms.data.putFloat(0, 0).putFloat(4, 0);
+            IRIS.uniforms.beginFrame();
+            Image real = frame(false);
+            long full = drawn;
+            Image test = frame(true);
+            if (drawn != full || i < 24) continue;
+            int wrong = 0, all = 0;
+            for (int j = 0; j < W * H; j++) if (real.depth[j] > 0 && distance(real.depth[j]) > 330) {
+                all++;
+                // Whatever is brighter than the brightest shade is old light.
+                float[] a = split(real.color, j), b = split(test.color, j);
+                if (b[0] + b[1] + b[2] > 0.35 * 255 * 3 * 0.55 * 1.2 + 3) wrong++;
+            }
+            System.out.printf("sunset: redraw %d, %.3f %% still in the old light%n", ++redraws, 100.0 * wrong / all);
+        }
+        sun = 1;
+    }
+
+    static float[] split(int[] color, int i) {
+        return new float[]{color[i] >> 16 & 255, color[i] >> 8 & 255, color[i] & 255};
+    }
+
     static void stability(Path out, double speed, String name) throws Exception {
         HorizonCache.pipelineDeleted();
         float[] normal = null, last = null, mean = new float[W * H * 3];
@@ -411,6 +530,9 @@ public final class Scene {
             if (a.length > 1 && List.of(a).contains((String) test[0])) stability(out, (double) test[1], (String) test[0]);
         }
         zoom = 1;
+        for (Object[] test : new Object[][]{{"moving still", 0., 0.}, {"moving walk", 4.3, 0.}, {"moving fast", 10.9, 0.}, {"moving turn", 0., 15.}, {"moving quick turn", 0., 60.}, {"moving both", 4.3, 30.}})
+            if (a.length > 1 && List.of(a).contains((String) test[0])) moving(out, (double) test[1], (double) test[2], (String) test[0]);
+        if (a.length > 1 && List.of(a).contains("sunset")) sunset(out);
         for (Object[] move : moves) {
             if (a.length > 1 && !List.of(a).subList(1, a.length).contains((String) move[0])) continue;
             HorizonCache.pipelineDeleted();

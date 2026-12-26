@@ -68,6 +68,13 @@ public final class ScheduleTest {
         schedule = drawn(first);
         schedule.invalidate();
         check(!reuse(schedule, first), "forgotten");
+        schedule = drawn(first);
+        check(schedule.follows(view(100, 30)), "pixels are kept after a turn");
+        check(!schedule.follows(view(100, 90, -7, 10, 0, 60, 0, 1)), "but not after zooming");
+        for (int i = 0; i < SavedImage.ROUNDS; i++) {
+            check(schedule.follows(first), "kept pixels are renewed bit by bit");
+        }
+        check(!schedule.follows(first), "nothing to do after standing still");
     }
 
     private static int framesPerImage(int rate, int hundredths) {
@@ -174,14 +181,14 @@ public final class ScheduleTest {
         Settings settings = new Settings(file);
         settings.refresh(0);
         check(Files.exists(file) && settings.enabled && settings.start == 256 && settings.interval == 10
-            && settings.steady && settings.skipHidden && settings.plants == 0, "defaults");
-        Files.writeString(file, "enabled=false\nstart_blocks=400\nseconds=0.37\npixels=99\nmeasure=true\nsteady=false\nskip_hidden_faces=false\nplants_blocks=300\n");
+            && settings.steady && settings.keep && settings.skipHidden && settings.plants == 0, "defaults");
+        Files.writeString(file, "enabled=false\nstart_blocks=400\nseconds=0.37\npixels=99\nmeasure=true\nsteady=false\nkeep=false\nskip_hidden_faces=false\nplants_blocks=300\n");
         Files.setLastModifiedTime(file, FileTime.fromMillis(1));
         settings.refresh(1);
         check(settings.enabled, "not read again at once");
         settings.refresh(2_000_000_000L);
         check(!settings.enabled && settings.start == 384 && settings.interval == 35 && settings.pixels == 10
-            && !settings.steady && !settings.skipHidden && settings.plants == 256 && settings.measure && !settings.show, "steps and limits of the menu");
+            && !settings.steady && !settings.keep && !settings.skipHidden && settings.plants == 256 && settings.measure && !settings.show, "steps and limits of the menu");
         Files.writeString(file, "enabled=true\nseconds=abc\n");
         Files.setLastModifiedTime(file, FileTime.fromMillis(2));
         settings.refresh(4_000_000_000L);
@@ -190,7 +197,7 @@ public final class ScheduleTest {
         Settings again = new Settings(file);
         again.refresh(0);
         check(again.start == 384 && again.interval == 35 && again.measure && again.plants == 256
-            && !again.steady && !again.skipHidden, "saved and read");
+            && !again.steady && !again.keep && !again.skipHidden, "saved and read");
         // Version 0.1.0 counted frames, and wrote 1 for "never reuse".
         int[][] old = {{1, 0}, {3, 5}, {5, 10}, {7, 10}, {15, 25}};
         for (int[] pair : old) {

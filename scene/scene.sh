@@ -2,13 +2,14 @@
 # Runs the mod with the graphics code of the game on any Vulkan driver, without a window.
 # JAVA25 is the folder of a JDK 25, LIBS has the libraries of the game (JOML, LWJGL, fastutil...).
 set -eu
+
 cd "$(dirname "$0")"
 client=${1:?usage: scene.sh CLIENT_JAR LIBS OUTPUT [MOVEMENT...]} libs=$2 out=$3
 shift 3
 build=${BUILD:-../build/scene}
 cp=$(ls "$libs"/*.jar | tr '\n' ':')
 rm -rf $build && mkdir -p $build/classes $build/config
-printf 'enabled=%s\nmeasure=true\nstart_blocks=%s\nseconds=%s\npixels=%s\nsteady=%s\n' "${ENABLED:-true}" "${START:-256}" "${SECONDS_KEPT:-0.1}" "${PIXELS:-3}" "${STEADY:-true}" \
+printf 'enabled=%s\nmeasure=true\nstart_blocks=%s\nseconds=%s\npixels=%s\nsteady=%s\nkeep=%s\n' "${ENABLED:-true}" "${START:-256}" "${SECONDS_KEPT:-0.1}" "${PIXELS:-3}" "${STEADY:-true}" "${KEEP:-true}" \
     > $build/config/horizon-cache.properties
 "$JAVA25/bin/javac" -nowarn -proc:none -implicit:class -d $build/classes -cp "$client:$cp" \
     -sourcepath fakes:../stubs-mods src/Scene.java $(find fakes -name '*.java') \

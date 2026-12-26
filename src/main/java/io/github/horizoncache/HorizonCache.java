@@ -118,6 +118,10 @@ public final class HorizonCache {
             SKIPPED.put(section, true);
         }
         try {
+            if (SETTINGS.steady && SETTINGS.keep && SCHEDULE.follows(NOW)
+                && IMAGE.fits(target.getDepthView(), target.getColorViews())) {
+                IMAGE.keep(target.getDepthView(), target.getColorViews(), SCHEDULE.toSaved(NOW), SCHEDULE.toNow(NOW), NOW);
+            }
             IMAGE.save(target.getDepthView(), target.getColorViews());
             SCHEDULE.drawn(pipeline, NOW, time);
         } catch (RuntimeException exception) {
@@ -196,7 +200,7 @@ public final class HorizonCache {
         if (distant.isEmpty()) {
             return distant;
         }
-        IMAGE.prepare(depth, colors);
+        IMAGE.prepare(depth, colors, SETTINGS.steady && SETTINGS.keep);
         for (Object section : distant) {
             SAVED.put(section, count((IDhApiTerrainBufferContainer) section));
         }

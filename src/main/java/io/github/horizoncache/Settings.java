@@ -27,6 +27,7 @@ public final class Settings {
     public int interval = 10;
     public int pixels = 3;
     public boolean steady = true;
+    public boolean keep = true;
     public boolean skipHidden = true;
     /** In blocks. 0 is without a limit. */
     public int plants = 0;
@@ -84,6 +85,10 @@ public final class Settings {
                 # this, every redraw hits other faces, and distant trees and hills flicker.
                 steady=%s
 
+                # When you move, a redraw keeps the pixels that the last image already has of the same
+                # terrain. Without this, distant faces flicker while you move. Needs steady=true.
+                keep=%s
+
                 # Does not send faces of distant terrain that point away from you. Does not change
                 # the image. Works with enabled=false too.
                 skip_hidden_faces=%s
@@ -98,7 +103,7 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, seconds(interval), pixels, steady, skipHidden, plants, measure, show));
+                """.formatted(enabled, start, seconds(interval), pixels, steady, keep, skipHidden, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
             System.out.println("[Horizon Cache] Cannot write " + file + ": " + exception);
@@ -115,6 +120,7 @@ public final class Settings {
         int newPixels = number(values, "pixels", pixels, 1, 10);
         int newPlants = number(values, "plants_blocks", plants, 0, 1024);
         steady = flag(values, "steady", steady);
+        keep = flag(values, "keep", keep);
         skipHidden = flag(values, "skip_hidden_faces", skipHidden);
         enabled = flag(values, "enabled", enabled);
         measure = flag(values, "measure", measure);

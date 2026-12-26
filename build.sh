@@ -13,4 +13,4 @@ javac --release 21 -implicit:none -nowarn -proc:none -d build/test -cp "build/cl
 java -cp "build/classes:build/test:$joml" io.github.horizoncache.ScheduleTest
 java -cp "build/classes:build/test:$joml" io.github.horizoncache.FacesTest
 cp -r src/main/resources/. build/classes/
-jar --create --file build/horizon-cache-0.4.0.jar -C build/classes . -C . LICENSE
+jar --create --file build/horizon-cache-0.5.0.jar -C build/classes . -C . LICENSE

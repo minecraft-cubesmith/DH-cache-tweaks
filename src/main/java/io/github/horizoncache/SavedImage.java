@@ -37,89 +37,179 @@ public final class SavedImage {
     public static final int MOST_COLORS = 4;
     private static final int UNIFORM_SIZE = 2 * 64 + 16;
 
-    private final List<GpuTexture> copies = new ArrayList<>();
-    private final List<GpuTextureView> views = new ArrayList<>();
-    private final ByteBuffer uniforms = ByteBuffer.allocateDirect(UNIFORM_SIZE).order(ByteOrder.nativeOrder());
-    private RenderPassLayout layout;
-    private CompiledRenderPipeline pipeline;
-    private List<GpuFormat> pipelineFormats = List.of();
+    /** In so many redraws, every pixel is renewed at least once. */
+    static final int ROUNDS = 32;
 
-    /** Saves the depth and the colours. */
+    /** What is reused: the depth, then the colours. */
+    private final Copies saved = new Copies("saved");
+    /** Depth and first colour of what was just drawn. */
+    private final Copies fresh = new Copies("fresh");
+    private final ByteBuffer uniforms = ByteBuffer.allocateDirect(UNIFORM_SIZE).order(ByteOrder.nativeOrder());
+    private Program reuse;
+    private Program keep;
+    private int round;
+
+    /** Saves the depth and the colours as they are. */
     public void save(GpuTextureView depth, List<GpuTextureView> colors) {
-        List<GpuTextureView> sources = new ArrayList<>(colors);
-        sources.addFirst(depth);
-        if (!fits(sources)) {
-            release();
-            for (GpuTextureView source : sources) {
-                GpuTexture copy = RenderSystem.getDevice().createTexture("Horizon Cache / " + copies.size(),
-                    GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING, source.texture().getFormat(),
-                    source.getWidth(0), source.getHeight(0), 1, 1);
-                copies.add(copy);
-                views.add(RenderSystem.getDevice().createTextureView(copy));
-            }
-        }
-        for (int i = 0; i < copies.size(); i++) {
-            GpuTexture copy = copies.get(i);
-            RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(sources.get(i).texture(), copy, 0, 0, 0, 0,
-                0, copy.getWidth(0), copy.getHeight(0));
+        saved.fill(withDepth(depth, colors));
+    }
+
+    /** Whether there is an image that fits these textures. */
+    public boolean fits(GpuTextureView depth, List<GpuTextureView> colors) {
+        return saved.fits(withDepth(depth, colors));
+    }
+
+    /** Puts back what the last image already shows of the terrain that was just drawn. */
+    public void keep(GpuTextureView depth, List<GpuTextureView> colors, Matrix4f toSaved, Matrix4f toNow, View now) {
+        fresh.fill(List.of(depth, colors.getFirst()));
+        round = (round + 1) % ROUNDS;
+        fill(toSaved, toNow, now, round, ROUNDS);
+        keep.run(depth, colors, uniforms, now, (pass, sampler) -> {
+            pass.setUniform("FreshDepth", fresh.views.get(0), sampler);
+            pass.setUniform("FreshColor0", fresh.views.get(1), sampler);
+            bindSaved(pass, sampler);
+        });
+    }
+
+    private void fill(Matrix4f toSaved, Matrix4f toNow, View now, float third, float fourth) {
+        toSaved.get(0, uniforms);
+        toNow.get(64, uniforms);
+        uniforms.putFloat(128, now.usedWidth());
+        uniforms.putFloat(132, now.usedHeight());
+        uniforms.putFloat(136, third);
+        uniforms.putFloat(140, fourth);
+    }
+
+    private void bindSaved(RenderPass pass, GpuSampler sampler) {
+        pass.setUniform("SavedDepth", saved.views.getFirst(), sampler);
+        for (int i = 1; i < saved.views.size(); i++) {
+            pass.setUniform("SavedColor" + (i - 1), saved.views.get(i), sampler);
         }
     }
 
-    private boolean fits(List<GpuTextureView> sources) {
-        if (sources.size() != copies.size()) {
-            return false;
+    private static List<GpuTextureView> withDepth(GpuTextureView depth, List<GpuTextureView> colors) {
+        List<GpuTextureView> all = new ArrayList<>(colors);
+        all.addFirst(depth);
+        return all;
+    }
+
+    /** Textures of the mod that are as large as the ones of the shader pack. */
+    private static final class Copies {
+        final String name;
+        final List<GpuTexture> textures = new ArrayList<>();
+        final List<GpuTextureView> views = new ArrayList<>();
+
+        Copies(String name) {
+            this.name = name;
         }
-        for (int i = 0; i < copies.size(); i++) {
-            GpuTexture copy = copies.get(i);
-            GpuTextureView source = sources.get(i);
-            if (copy.getFormat() != source.texture().getFormat() || copy.getWidth(0) != source.getWidth(0)
-                || copy.getHeight(0) != source.getHeight(0)) {
-                return false;
+
+        void fill(List<GpuTextureView> sources) {
+            prepare(formats(sources), sources.getFirst().getWidth(0), sources.getFirst().getHeight(0));
+            for (int i = 0; i < textures.size(); i++) {
+                GpuTexture copy = textures.get(i);
+                RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(sources.get(i).texture(), copy, 0, 0, 0,
+                    0, 0, copy.getWidth(0), copy.getHeight(0));
             }
         }
-        return true;
+
+        boolean fits(List<GpuTextureView> sources) {
+            return fits(formats(sources), sources.getFirst().getWidth(0), sources.getFirst().getHeight(0));
+        }
+
+        private boolean fits(List<GpuFormat> formats, int width, int height) {
+            if (formats.size() != textures.size()) {
+                return false;
+            }
+            for (int i = 0; i < textures.size(); i++) {
+                GpuTexture texture = textures.get(i);
+                if (texture.getFormat() != formats.get(i) || texture.getWidth(0) != width || texture.getHeight(0) != height) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private void prepare(List<GpuFormat> formats, int width, int height) {
+            if (fits(formats, width, height)) {
+                return;
+            }
+            release();
+            for (GpuFormat format : formats) {
+                GpuTexture texture = RenderSystem.getDevice().createTexture("Horizon Cache / " + name,
+                    GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                    format, width, height, 1, 1);
+                textures.add(texture);
+                views.add(RenderSystem.getDevice().createTextureView(texture));
+            }
+        }
+
+        void release() {
+            views.forEach(GpuTextureView::close);
+            textures.forEach(GpuTexture::close);
+            views.clear();
+            textures.clear();
+        }
+    }
+
+    private static List<GpuFormat> formats(List<GpuTextureView> textures) {
+        List<GpuFormat> formats = new ArrayList<>();
+        for (GpuTextureView texture : textures) {
+            formats.add(texture.texture().getFormat());
+        }
+        return formats;
     }
 
     /**
      * Prepares everything that can fail, so that a problem shows up before terrain is left out.
      */
-    public void prepare(GpuTextureView depth, List<GpuTextureView> colors) {
-        List<GpuFormat> formats = new ArrayList<>();
-        for (GpuTextureView color : colors) {
-            formats.add(color.texture().getFormat());
+    public void prepare(GpuTextureView depth, List<GpuTextureView> colors, boolean keeps) {
+        List<GpuFormat> formats = formats(colors);
+        GpuFormat depthFormat = depth.texture().getFormat();
+        reuse = program(reuse, "reuse", "Reuse", formats, depthFormat);
+        if (keeps) {
+            keep = program(keep, "keep", "Keep", formats, depthFormat);
         }
-        formats.add(depth.texture().getFormat());
-        if (pipeline != null && !pipeline.isClosed() && formats.equals(pipelineFormats)) {
-            return;
-        }
-        closePipeline();
-        layout = layout(formats);
-        pipeline = compile(RenderSystem.getPipelineBuilder(), layout, colors.size());
-        if (pipeline == null) {
-            throw new IllegalStateException("cannot compile the shader");
-        }
-        pipelineFormats = formats;
     }
 
-    /** The last format is the one of the depth. */
-    static RenderPassLayout layout(List<GpuFormat> formats) {
+    private static Program program(Program old, String name, String block, List<GpuFormat> formats, GpuFormat depth) {
+        if (old != null && !old.pipeline.isClosed() && old.formats.equals(formats) && old.depth == depth) {
+            return old;
+        }
+        if (old != null) {
+            old.pipeline.close();
+        }
+        RenderPassLayout layout = layout(formats, depth);
+        CompiledRenderPipeline pipeline = compile(RenderSystem.getPipelineBuilder(), layout, name, block, formats.size());
+        if (pipeline == null) {
+            throw new IllegalStateException("cannot compile the shader " + name);
+        }
+        return new Program(name, block, formats, depth, layout, pipeline);
+    }
+
+    static RenderPassLayout layout(List<GpuFormat> formats, GpuFormat depth) {
         RenderPassLayout.Builder builder = RenderPassLayout.builder("Horizon Cache");
         RenderPassLayout.Builder.Subpass subpass = builder.withSubpass("Horizon Cache");
-        for (int i = 0; i < formats.size() - 1; i++) {
-            subpass.withColorAttachment(builder.withAttachment(formats.get(i)));
+        for (GpuFormat format : formats) {
+            subpass.withColorAttachment(builder.withAttachment(format));
         }
-        subpass.withDepthAttachment(builder.withAttachment(formats.getLast()));
+        subpass.withDepthAttachment(builder.withAttachment(depth));
         return builder.build();
     }
 
-    static CompiledRenderPipeline compile(PipelineBuilder builder, RenderPassLayout layout, int colors) {
+    static CompiledRenderPipeline compile(PipelineBuilder builder, RenderPassLayout layout, String shader, String block,
+                                          int colors) {
+        boolean keeps = shader.equals("keep");
         BindGroupLayout.Builder group = BindGroupLayout.builder()
-            .withUniform("Reuse", UniformType.UNIFORM_BUFFER)
+            .withUniform(block, UniformType.UNIFORM_BUFFER)
             .withUniform("SavedDepth", UniformType.COMBINED_IMAGE_SAMPLER);
+        if (keeps) {
+            group.withUniform("FreshDepth", UniformType.COMBINED_IMAGE_SAMPLER);
+            group.withUniform("FreshColor0", UniformType.COMBINED_IMAGE_SAMPLER);
+        }
         for (int i = 0; i < colors; i++) {
             group.withUniform("SavedColor" + i, UniformType.COMBINED_IMAGE_SAMPLER);
         }
-        Identifier name = Identifier.fromNamespaceAndPath("horizoncache", "reuse");
+        Identifier name = Identifier.fromNamespaceAndPath("horizoncache", shader);
         RenderPipeline.Builder description = RenderPipeline.builder()
             .withLocation(name)
             .withVertexShader(name)
@@ -128,7 +218,7 @@ public final class SavedImage {
             .withBindGroupLayout(group.build())
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
             .withCull(false)
-            .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true));
+            .withDepthStencilState(new DepthStencilState(keeps ? CompareOp.ALWAYS_PASS : CompareOp.GREATER_THAN, true));
         for (int i = 0; i < colors; i++) {
             description.withColorTargetState(i, ColorTargetState.DEFAULT);
         }
@@ -136,53 +226,47 @@ public final class SavedImage {
         return builder.compilePipeline(description.build(), layout.subpass(0), new Sources()).finishCompile();
     }
 
+    /** Binds the textures of a pass. */
+    private interface Inputs {
+        void bind(RenderPass pass, GpuSampler sampler);
+    }
+
+    /** A full-screen pass. */
+    private record Program(String name, String block, List<GpuFormat> formats, GpuFormat depth, RenderPassLayout layout,
+                           CompiledRenderPipeline pipeline) {
+        void run(GpuTextureView depth, List<GpuTextureView> targets, ByteBuffer uniforms, View now, Inputs inputs) {
+            uniforms.position(0).limit(UNIFORM_SIZE);
+            RenderPassDescriptor.Builder target = RenderPassDescriptor.builder(() -> "Horizon Cache / " + name, layout);
+            for (GpuTextureView color : targets) {
+                target.withAttachment(color);
+            }
+            target.withAttachment(depth);
+            GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+            try (GpuBuffer buffer = RenderSystem.getDevice().createBuffer(() -> "Horizon Cache", GpuBuffer.USAGE_UNIFORM,
+                     uniforms);
+                 RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                     target.build(new RenderPass.RenderArea(0, 0, now.width, now.height)))) {
+                pass.setPipeline(pipeline);
+                pass.setUniform(block, buffer);
+                inputs.bind(pass, sampler);
+                pass.draw(3, 1, 0, 0);
+            }
+        }
+    }
+
     /** Fills the textures of this frame with the saved terrain. */
     public void draw(GpuTextureView depth, List<GpuTextureView> colors, Matrix4f toSaved, Matrix4f toNow, View now,
                      int pixels, boolean show) {
-        toSaved.get(0, uniforms);
-        toNow.get(64, uniforms);
-        uniforms.putFloat(128, now.usedWidth());
-        uniforms.putFloat(132, now.usedHeight());
-        uniforms.putFloat(136, pixels);
-        uniforms.putFloat(140, show ? 1 : 0);
-        uniforms.position(0).limit(UNIFORM_SIZE);
-
-        RenderPassDescriptor.Builder target = RenderPassDescriptor.builder(() -> "Horizon Cache", layout);
-        for (GpuTextureView color : colors) {
-            target.withAttachment(color);
-        }
-        target.withAttachment(depth);
-        GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        try (GpuBuffer buffer = RenderSystem.getDevice().createBuffer(() -> "Horizon Cache", GpuBuffer.USAGE_UNIFORM,
-                 uniforms);
-             RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                 target.build(new RenderPass.RenderArea(0, 0, now.width, now.height)))) {
-            pass.setPipeline(pipeline);
-            pass.setUniform("Reuse", buffer);
-            pass.setUniform("SavedDepth", views.getFirst(), sampler);
-            for (int i = 0; i < colors.size(); i++) {
-                pass.setUniform("SavedColor" + i, views.get(i + 1), sampler);
-            }
-            pass.draw(3, 1, 0, 0);
-        }
+        fill(toSaved, toNow, now, pixels, show ? 1 : 0);
+        reuse.run(depth, colors, uniforms, now, this::bindSaved);
     }
 
     public void release() {
-        views.forEach(GpuTextureView::close);
-        copies.forEach(GpuTexture::close);
-        views.clear();
-        copies.clear();
+        saved.release();
+        fresh.release();
     }
 
-    private void closePipeline() {
-        if (pipeline != null) {
-            pipeline.close();
-            pipeline = null;
-            pipelineFormats = List.of();
-        }
-    }
-
-    /** Reads the two shaders of the mod. */
+    /** Reads the shaders of the mod. */
     static final class Sources implements ShaderSource {
         @Override
         public String getShader(Identifier name, ShaderType type) {

@@ -35,6 +35,8 @@ public final class Schedule {
     private long birth;
     /** How many frames have reused it. */
     private int age;
+    /** How many images in a row were drawn from the same place. */
+    private int still;
     private Cause cause = Cause.NEW;
 
     /**
@@ -69,6 +71,23 @@ public final class Schedule {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Whether a new image should take over what the last one shows. Without any movement, both are
+     * the same, but what was taken over earlier is still replaced bit by bit.
+     */
+    public boolean follows(View now) {
+        if (now.width != saved.width || now.height != saved.height || now.shareX != saved.shareX
+            || now.shareY != saved.shareY) {
+            return false;
+        }
+        // After zooming in, the old pixels would be too coarse.
+        if (Math.abs(now.zoomX / saved.zoomX - 1) > 0.001 || Math.abs(now.zoomY / saved.zoomY - 1) > 0.001) {
+            return false;
+        }
+        still = now.screen.equals(saved.screen) && now.x == saved.x && now.y == saved.y && now.z == saved.z ? still + 1 : 0;
+        return still <= SavedImage.ROUNDS;
     }
 
     public void drawn(Object owner, View now, long time) {

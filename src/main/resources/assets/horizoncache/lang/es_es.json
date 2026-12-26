@@ -14,6 +14,8 @@
   "horizoncache.pixels.value": "%s px",
   "horizoncache.steady": "Redibujar sin parpadeo",
   "horizoncache.steady.tooltip": "Dibuja el terreno lejano siempre desde la misma posición. Sin esto, el antialiasing del shader mueve un poco la imagen en cada redibujado, y las caras lejanas cambian entre claro y oscuro. No cuesta nada, pero los bordes lejanos se ven algo más dentados.",
+  "horizoncache.keep": "Sin parpadeo al moverte",
+  "horizoncache.keep.tooltip": "Al girar o andar, cada redibujado conserva los píxeles que la imagen anterior ya tiene del mismo terreno, y solo cambia lo que es nuevo o tiene otra luz. No promedia nada. Añade una pasada ligera a cada redibujado mientras te mueves. Necesita «Redibujar sin parpadeo».",
   "horizoncache.hidden": "Omitir caras que miran al otro lado",
   "horizoncache.hidden.tooltip": "No envía las caras del terreno lejano que no puedes ver desde donde estás. Menos vértices y la misma imagen.",
   "horizoncache.plants": "Plantas lejanas hasta",
