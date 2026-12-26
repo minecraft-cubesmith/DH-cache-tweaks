@@ -20,6 +20,13 @@ uniform sampler2D SavedColor2;
 uniform sampler2D SavedColor3;
 #endif
 
+#ifdef WATER
+uniform sampler2D SavedTerrain; // the saved image without water
+uniform sampler2D Chunks;       // everything that is not from Distant Horizons
+uniform sampler2D Terrain;      // Distant Horizons in this frame, without water
+uniform sampler2D Drawn;        // the same with the water that was drawn normally
+#endif
+
 layout(std140) uniform Reuse {
     mat4 ToSaved;   // from a place in the textures of now to the saved ones
     mat4 ToNow;     // the other way round
@@ -72,6 +79,14 @@ void main() {
     vec2 place = gl_FragCoord.xy;
     if (any(greaterThan(place, Area.xy))) discard;
 
+    #ifdef WATER
+        // Chunks hide all water of Distant Horizons, like in the shader pack. Water that was drawn
+        // in this frame stays, because water that is drawn twice is too dark.
+        ivec2 here = ivec2(place);
+        float terrain = texelFetch(Terrain, here, 0).x;
+        if (texelFetch(Chunks, here, 0).x > 0.0 || texelFetch(Drawn, here, 0).x != terrain) discard;
+    #endif
+
     // Terrain that the saved image does not reach is drawn normally.
     vec2 guess = savedPlace(place, 0.0);
     if (any(lessThan(guess, vec2(-Area.z - 1.0))) || any(greaterThan(guess, Area.xy + Area.z + 1.0))) discard;
@@ -95,6 +110,19 @@ void main() {
         follow(place, farthest, pixel, depth);
     }
     if (depth <= 0.0) discard;
+
+    #ifdef WATER
+        float saved = texelFetch(SavedDepth, pixel, 0).x;
+        if (saved == texelFetch(SavedTerrain, pixel, 0).x) discard;
+        // The ground below shallow water can come from the next pixel of its own image. Without some
+        // tolerance it would stick out. Seen from the side, pixels are further apart.
+        float above = texelFetch(SavedDepth, pixelAt(vec2(pixel) + vec2(0.5, 1.5)), 0).x;
+        float below = texelFetch(SavedDepth, pixelAt(vec2(pixel) + vec2(0.5, -0.5)), 0).x;
+        float slope = min(abs(above - saved), abs(below - saved)) / saved;
+        if (terrain > depth * (1.0 + clamp(2.0 * slope, 0.01, 0.1))) discard;
+        // Shader packs find water by its depth, which must be in front of the terrain.
+        depth = max(depth, terrain * 1.0005);
+    #endif
 
     color0 = texelFetch(SavedColor0, pixel, 0);
     #if COLORS > 1

@@ -45,14 +45,18 @@ public final class HiddenFaces {
     }
 
     /** Whether the shader pack would throw away every pixel of a buffer. Render thread only. */
-    public static boolean isCovered(GpuBuffer buffer, float x, float y, float z) {
+    public static boolean isCovered(GpuBuffer buffer, int indices, float x, float y, float z) {
         float radius = HorizonCache.coveredRadius();
         if (radius <= 0) {
             return false;
         }
         Known known = KNOWN.get(buffer);
-        return known != null && known.bounds != null
-            && known.bounds.isWithin(x, y, z, radius, HorizonCache.coveredHeight());
+        if (known == null || known.bounds == null
+            || !known.bounds.isWithin(x, y, z, radius, HorizonCache.coveredHeight())) {
+            return false;
+        }
+        HorizonCache.countCovered(indices / INDICES * 4);
+        return true;
     }
 
     /**

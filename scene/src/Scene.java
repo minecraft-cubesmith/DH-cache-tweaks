@@ -121,6 +121,8 @@ public final class Scene {
         int size() { return 64 << detail; }
         public IDhApiVertexBufferWrapper[] getVboOpaqueWrappers() { return ground; }
         public IDhApiVertexBufferWrapper[] getVboWithoutSsaoWrappers() { return trees; }
+        final IrisDhVertexBuffer[] water = {new IrisDhVertexBuffer(COLUMNS * COLUMNS * 6)};
+        public IDhApiVertexBufferWrapper[] getVboTransparentWrappers() { return water; }
         public byte getDetailLevel() { return (byte) detail; }
         public DhApiVec3i getMinCornerBlockPos() {
             DhApiVec3i v = new DhApiVec3i(); v.x = x; v.y = -64; v.z = z; return v;
@@ -181,6 +183,255 @@ public final class Scene {
                 drawn += COLUMNS * COLUMNS * 30;
             }
         }
+    }
+
+    // Water like in the patched pack: four textures, of which two are mixed, and chunks that hide it.
+    static final String WATER_VERTEX = VERTEX.substring(0, VERTEX.indexOf("float height(")) + """
+        void main() {
+            int quad = gl_VertexIndex / 6;
+            int corner = int[](0, 1, 2, 2, 1, 3)[gl_VertexIndex % 6];
+            vec2 cell = vec2(quad & 31, quad / 32) + vec2(corner & 1, corner >> 1);
+            normal = vec3(0, 1, 0);
+            tint = vec3(0.1, 0.3, 0.6) * (0.8 + 0.4 * fract(float(quad) * 0.618));
+            scene = vec3(cell.x * Corner.w, 112.9, cell.y * Corner.w) + Corner.xyz;
+            gl_Position = Projection * (Turn * vec4(scene, 1.0));
+            gl_Position.xy += gl_Position.w * Jitter.xy;
+            gl_Position.xy = gl_Position.xy * Jitter.zw + (Jitter.zw - 1.0) * gl_Position.w;
+            gl_Position.z = 0.5 * (gl_Position.w - gl_Position.z);
+        }
+        """;
+    static final String WATER_FRAGMENT = """
+        #version 330
+        #extension GL_ARB_separate_shader_objects : require
+        layout(std140) uniform Frame { vec4 Jitter; vec4 Sun; mat4 Turn; mat4 Back; mat4 Projection; };
+        uniform sampler2D Chunks;
+        layout(location = 0) in vec3 scene;
+        layout(location = 1) flat in vec3 normal;
+        layout(location = 2) flat in vec3 tint;
+        layout(location = 0) out vec4 a;
+        layout(location = 1) out vec4 b;
+        layout(location = 2) out vec4 c;
+        layout(location = 3) out vec4 d;
+        void main() {
+            if (length(scene.xz) < 192.0 - 16.0) discard;
+            if (texelFetch(Chunks, ivec2(gl_FragCoord.xy), 0).x > 0.0) discard;
+            a = vec4(tint * (0.35 + 0.65 * Sun.x), 0.4);
+            b = vec4(0.5, 1.0, 0.5, 0.7);
+            c = vec4(0.2, 0.4, 0.6, 0.8);
+            d = vec4(0.3, 0.5, 0.8, 0.632);
+        }
+        """;
+    /** Only what the pack does not draw as distant terrain, with some towers that stick out into the view. */
+    static final String CHUNK_FRAGMENT = """
+        #version 330
+        #extension GL_ARB_separate_shader_objects : require
+        layout(location = 0) in vec3 scene;
+        void main() { if (length(scene.xz) > 192.0) discard; }
+        """;
+    static final RenderFramebuffer WATER = new RenderFramebuffer();
+    static final List<GpuFormat> WATER_FORMATS = List.of(GpuFormat.RGBA16_UNORM, GpuFormat.RGBA16_UNORM, GpuFormat.RGBA16_FLOAT,
+        GpuFormat.RGB10A2_UNORM);
+    static GpuTextureView opaque, chunks, packChunks;
+    static RenderPassLayout waterLayout, chunkLayout;
+    static CompiledRenderPipeline waterPipeline, chunkPipeline;
+    static GpuBuffer[] readWater;
+    static long drawnWater;
+
+    static CompiledRenderPipeline compile(String name, String vertex, String fragment, RenderPassLayout to, List<ColorTargetState> colors,
+                                          String... inputs) {
+        var id = Identifier.fromNamespaceAndPath("scene", name);
+        var group = BindGroupLayout.builder().withUniform("Section", UniformType.UNIFORM_BUFFER).withUniform("Frame", UniformType.UNIFORM_BUFFER);
+        for (String input : inputs) group.withUniform(input, UniformType.COMBINED_IMAGE_SAMPLER);
+        var b = RenderPipeline.builder().withLocation(id).withVertexShader(id).withFragmentShader(id).withBindGroupLayout(group.build())
+            .withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false)
+            .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true));
+        for (int i = 0; i < colors.size(); i++) b.withColorTargetState(i, colors.get(i));
+        return RenderSystem.getPipelineBuilder().compilePipeline(b.build(), to.subpass(0), new ShaderSource() {
+            public String getShader(Identifier n, ShaderType t) { return t == ShaderType.VERTEX ? vertex : fragment; }
+            public ShaderSource.CachedIncludeSource getInclude(Identifier n) { return null; }
+            public void close() { }
+        }).finishCompile();
+    }
+
+    static RenderPassLayout layout(List<GpuFormat> formats) {
+        var b = RenderPassLayout.builder("scene");
+        var sub = b.withSubpass("scene");
+        for (var format : formats) sub.withColorAttachment(b.withAttachment(format));
+        sub.withDepthAttachment(b.withAttachment(GpuFormat.D32_FLOAT));
+        return b.build();
+    }
+
+    static void prepareWater() {
+        int usage = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST;
+        WATER.colors = new ArrayList<>();
+        for (var format : WATER_FORMATS) WATER.colors.add(device.createTextureView(device.createTexture("water", usage, format, W, H, 1, 1)));
+        WATER.depth = TARGET.depth;
+        opaque = device.createTextureView(device.createTexture("opaque", usage, GpuFormat.D32_FLOAT, W, H, 1, 1));
+        chunks = device.createTextureView(device.createTexture("chunks", usage, GpuFormat.D32_FLOAT, W, H, 1, 1));
+        // This one cannot be cleared, like in Iris.
+        packChunks = device.createTextureView(device.createTexture("pack chunks", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST
+            | GpuTexture.USAGE_COPY_SRC, GpuFormat.D32_FLOAT, W, H, 1, 1));
+        waterLayout = layout(WATER_FORMATS);
+        chunkLayout = layout(List.of());
+        var mixed = new ColorTargetState(new BlendFunction(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA, BlendFactor.ONE,
+            BlendFactor.ONE_MINUS_SRC_ALPHA));
+        waterPipeline = compile("water", WATER_VERTEX, WATER_FRAGMENT, waterLayout,
+            List.of(mixed, mixed, mixed, mixed), "Chunks");
+        chunkPipeline = compile("chunks", VERTEX, CHUNK_FRAGMENT, chunkLayout, List.of());
+        readWater = new GpuBuffer[2];
+        for (int i = 0; i < 2; i++) readWater[i] = device.createBuffer(() -> "read", GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST,
+            (long) W * H * 8);
+    }
+
+    static void sections(IDhApiReadOnlyList<?> list, RenderPassLayout to, List<GpuTextureView> colors, GpuTextureView depth,
+                         CompiledRenderPipeline with, int vertices, boolean water) {
+        if (list.size() == 0) return;
+        Vec3 at = HorizonCache.position(Camera.at);
+        ByteBuffer data = ByteBuffer.allocateDirect(256 * list.size()).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < list.size(); i++) {
+            Section s = (Section) list.get(i);
+            data.putFloat(i * 256 + 64, (float) (s.x - at.x)).putFloat(i * 256 + 68, (float) -at.y).putFloat(i * 256 + 72, (float) (s.z - at.z))
+                .putFloat(i * 256 + 76, s.size() / (float) COLUMNS).putInt(i * 256 + 80, s.x).putInt(i * 256 + 84, s.z).putInt(i * 256 + 88, 0);
+        }
+        RenderPassDescriptor.Builder pass = RenderPassDescriptor.builder(() -> "water", to);
+        colors.forEach(pass::withAttachment);
+        pass.withAttachment(depth);
+        try (GpuBuffer buffer = device.createBuffer(() -> "sections", GpuBuffer.USAGE_UNIFORM, data);
+             RenderPass p = device.createCommandEncoder().createRenderPass(pass.build(new RenderPass.RenderArea(0, 0, W, H)))) {
+            p.setPipeline(with);
+            p.setUniform("Frame", IRIS.uniforms.snapshot());
+            if (water) p.setUniform("Chunks", packChunks, RenderSystem.getSamplerCache().getClampToEdge(
+                com.mojang.renderpearl.api.textures.FilterMode.NEAREST));
+            for (int i = 0; i < list.size(); i++) {
+                p.setUniform("Section", buffer.slice(i * 256, 96));
+                p.draw(vertices, 1, 0, 0);
+            }
+        }
+    }
+
+    static void originalWater(EDhApiTerrainRenderPass kind, IDhApiReadOnlyList<?> list) {
+        // Iris begins with this copy, even if there is no water.
+        device.createCommandEncoder().copyTextureToTexture(TARGET.depth.texture(), opaque.texture(), 0, 0, 0, 0, 0, W, H);
+        sections(list, waterLayout, HorizonCache.colors(WATER.colors), HorizonCache.depth(WATER.depth), waterPipeline, COLUMNS * COLUMNS * 6, true);
+        drawnWater += (long) list.size() * COLUMNS * COLUMNS * 6;
+    }
+
+    record Water(float[] depth, float[] ground, float[] color, long vertices, boolean redrawn) { }
+
+    /** A frame with terrain, chunks and water. */
+    static Water water(boolean cache) throws Exception {
+        if (cache) time += 16_666_667;
+        var encoder = device.createCommandEncoder();
+        for (int i = 0; i < 3; i++) encoder.clearColorTexture(TARGET.colors.get(i).texture(), new Vector4f(0, 0, 0, 1));
+        // The pack leaves one of them white.
+        for (int i = 0; i < 4; i++) encoder.clearColorTexture(WATER.colors.get(i).texture(), new Vector4f(i == 3 ? 1 : 0));
+        encoder.clearDepthTexture(TARGET.depth.texture(), 0);
+        encoder.clearDepthTexture(chunks.texture(), 0);
+        List<Section> list = new ArrayList<>(), near = new ArrayList<>();
+        for (Section s : WORLD) if (visible(s)) {
+            list.add(s);
+            if (s.detail == 0) near.add(s);
+        }
+        list.sort(java.util.Comparator.comparingDouble(s -> -Math.hypot(s.x + s.size() / 2.0 - Camera.at.x, s.z + s.size() / 2.0 - Camera.at.z)));
+        sections(new Terrain(near), chunkLayout, List.of(), chunks, chunkPipeline, COLUMNS * COLUMNS * 30, false);
+        encoder.copyTextureToTexture(chunks.texture(), packChunks.texture(), 0, 0, 0, 0, 0, W, H);
+        Terrain terrain = new Terrain(list);
+        drawn = 0;
+        long before = 0;
+        for (var pass : List.of(EDhApiTerrainRenderPass.OPAQUE, EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO)) {
+            if (cache) HorizonCache.draw(IRIS, TARGET, pass, terrain, Scene::original);
+            else original(pass, terrain);
+        }
+        drawnWater = 0;
+        if (cache) HorizonCache.drawWater(IRIS, WATER, new HorizonCache.Depths(opaque, chunks, packChunks.texture()),
+            EDhApiTerrainRenderPass.TRANSPARENT, terrain, Scene::originalWater);
+        else originalWater(EDhApiTerrainRenderPass.TRANSPARENT, terrain);
+        encoder.copyTextureToBuffer(TARGET.depth.texture(), readDepth, 0, 0);
+        encoder.copyTextureToBuffer(WATER.colors.get(0).texture(), readWater[0], 0, 0);
+        encoder.copyTextureToBuffer(opaque.texture(), readWater[1], 0, 0);
+        encoder.copyTextureToBuffer(WATER.colors.get(3).texture(), readColor, 0, 0);
+        var fence = encoder.createFence();
+        encoder.submit();
+        fence.awaitCompletion(-1);
+        float[] depth = new float[W * H], ground = new float[W * H], color = new float[W * H * 4];
+        try (var view = readDepth.map(true, false)) { view.data().order(ByteOrder.nativeOrder()).asFloatBuffer().get(depth); }
+        try (var view = readWater[1].map(true, false)) { view.data().order(ByteOrder.nativeOrder()).asFloatBuffer().get(ground); }
+        try (var view = readWater[0].map(true, false); var tint = readColor.map(true, false)) {
+            var shorts = view.data().order(ByteOrder.nativeOrder()).asShortBuffer();
+            var packed = tint.data().order(ByteOrder.nativeOrder()).asIntBuffer();
+            for (int i = 0; i < W * H; i++) {
+                for (int j = 0; j < 3; j++) color[4 * i + j] = Short.toUnsignedInt(shorts.get(4 * i + j)) / 257f;
+                color[4 * i + 3] = (packed.get(i) & 1023) / 4f;
+            }
+        }
+        return new Water(depth, ground, color, drawnWater, drawn >= (long) list.size() * COLUMNS * COLUMNS * 60);
+    }
+
+    /** Compares every frame with one that draws all water. */
+    static void waters(Path out, double speed, double turn, String name) throws Exception {
+        HorizonCache.pipelineDeleted();
+        double[] sum = new double[5], normal = new double[5];
+        long all = 0, some = 0;
+        int frames = Integer.getInteger("frames", 11), redraws = 0;
+        double worst = -1;
+        Water last = null;
+        for (int i = 0; i < frames; i++) {
+            place(i * speed / 60 * 0.8, 150, -i * speed / 60 * 0.6, 8, 20 + i * turn / 60, i, true, 1);
+            Water real = water(false), test = water(true);
+            all += real.vertices;
+            some += test.vertices;
+            if (test.redrawn) redraws++;
+            int[] marks = new int[W * H];
+            double[] r = compare(real, test, marks);
+            for (int j = 0; j < 5; j++) sum[j] += r[j];
+            if (r[0] + r[1] + r[2] > worst) {
+                worst = r[0] + r[1] + r[2];
+                write(out.resolve(name.replace(' ', '_') + "_marks.png"), marks);
+                write(out.resolve(name.replace(' ', '_') + "_real.png"), picture(real));
+                write(out.resolve(name.replace(' ', '_') + "_reused.png"), picture(test));
+            }
+            // The same place with the next offset of the anti-aliasing, to know what is normal.
+            if (i < 4) {
+                place(i * speed / 60 * 0.8, 150, -i * speed / 60 * 0.6, 8, 20 + i * turn / 60, i + 1, true, 1);
+                r = compare(real, water(false), null);
+                for (int j = 0; j < 5; j++) normal[j] += r[j] / 4;
+            }
+        }
+        System.out.printf("%-18s water %.1f %% of the screen; missing %.3f, extra %.3f, too dark %.3f %%, colour %.2f, tint %.2f | two normal frames: %.3f %.3f %.3f | %.2f %.2f | %d redraws in %d frames, %.0f %% of the vertices%n",
+            name, share, sum[0] / frames, sum[1] / frames, sum[2] / frames, sum[3] / frames, sum[4] / frames, normal[0], normal[1], normal[2],
+            normal[3], normal[4], redraws, frames, 100.0 * some / all);
+    }
+
+    static double share;
+
+    static int[] picture(Water water) {
+        int[] result = new int[W * H];
+        for (int i = 0; i < W * H; i++) for (int c = 0; c < 3; c++) result[i] = result[i] << 8 | Math.min(255, (int) (water.color[4 * i + c] * 2.5f)
+            + (water.ground[i] > 0 && c == 1 ? 40 : 0));
+        return result;
+    }
+
+    static double[] compare(Water real, Water test, int[] marks) {
+        double missing = 0, extra = 0, twice = 0, color = 0, tint = 0, n = 0;
+        for (int i = 0; i < W * H; i++) {
+            boolean a = real.depth[i] != real.ground[i], b = test.depth[i] != test.ground[i];
+            int mark = real.ground[i] > 0 ? 0x304030 : 0x101010;
+            if (a) mark = 0x203070;
+            if (a && !b) { missing++; mark = 0xff0000; }
+            if (!a && b) { extra++; mark = 0xffff00; }
+            if (a && b) {
+                n++;
+                float e = 0;
+                for (int c = 0; c < 3; c++) e += Math.abs(real.color[4 * i + c] - test.color[4 * i + c]) / 3;
+                color += e;
+                tint += Math.abs(real.color[4 * i + 3] - test.color[4 * i + 3]);
+                // Water that is mixed twice has 1.6 times the colour, more than two different places can have.
+                if (test.color[4 * i + 2] > 0.6f * 1.2f * 0.4f * 255 * 1.05f) { twice++; mark = 0xff00ff; }
+            }
+            if (marks != null) marks[i] = mark;
+        }
+        share = 100.0 * n / (W * H);
+        return new double[]{missing / W / H * 100, extra / W / H * 100, twice / W / H * 100, color / n, tint / n};
     }
 
     static boolean visible(Section s) {
@@ -565,6 +816,12 @@ public final class Scene {
 
         Path out = Path.of(a[0]);
         Files.createDirectories(out);
+        for (Object[] test : new Object[][]{{"water still", 0., 0.}, {"water walk", 4.3, 0.}, {"water flight", 10.9, 0.}, {"water turn", 0., 60.},
+            {"water both", 4.3, 30.}}) {
+            if (a.length < 2 || !List.of(a).contains((String) test[0])) continue;
+            if (waterLayout == null) prepareWater();
+            waters(out, (double) test[1], (double) test[2], (String) test[0]);
+        }
         // speed in blocks per second, turn in degrees per second, share of the resolution
         Object[][] moves = {{"still", 0., 0., 1f}, {"walk", 4.3, 0., 1f}, {"sprint", 5.6, 0., 1f}, {"look around", 0., 40., 1f},
             {"walk and turn", 4.3, 60., 1f}, {"fast turn", 0., 180., 1f}, {"creative flight", 10.9, 0., 1f},

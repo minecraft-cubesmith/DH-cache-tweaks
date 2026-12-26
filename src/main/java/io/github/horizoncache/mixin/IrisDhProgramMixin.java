@@ -58,8 +58,11 @@ public abstract class IrisDhProgramMixin {
                                    Operation<Void> original) {
         IrisDhProgram.Draw draw = horizoncache$draw;
         boolean terrain = draw != null && !generic && !shadow;
-        if (terrain && HiddenFaces.isCovered(draw.vertices(), draw.offsetX(), draw.offsetY(), draw.offsetZ())) {
+        if (terrain && HiddenFaces.isCovered(draw.vertices(), count, draw.offsetX(), draw.offsetY(), draw.offsetZ())) {
             return;
+        }
+        if (terrain && translucent) {
+            HorizonCache.countWater(count);
         }
         // Only opaque terrain is drawn without its back faces, and shadows have another camera.
         if (!terrain || translucent || instances != 1 || first != 0 || offset != 0) {

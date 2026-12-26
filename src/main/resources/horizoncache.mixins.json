@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "io.github.horizoncache.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["DHCompatInternalMixin", "IrisDhProgramMixin", "IrisDhVertexBufferMixin"],
+  "client": ["DHCompatInternalMixin", "IrisDhProgramMixin", "IrisDhVertexBufferMixin", "IrisRenderingPipelineAccessor"],
   "injectors": {"defaultRequire": 1}
 }

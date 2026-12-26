@@ -1,8 +1,6 @@
 package io.github.horizoncache;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.buffers.GpuBuffer;
-import com.mojang.renderpearl.api.commands.CommandEncoder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.LinkedHashMap;
@@ -43,7 +41,6 @@ final class FixedCamera {
 
     private final ByteBuffer view = ByteBuffer.allocateDirect(VIEW.size() * MATRIX).order(ByteOrder.nativeOrder());
     private ByteBuffer changed;
-    private GpuBuffer unused;
     private FrameUniforms current;
 
     /** Whether the shader pack has an offset that can be taken away. */
@@ -143,13 +140,8 @@ final class FixedCamera {
     }
 
     private void write(FrameUniforms uniforms, ByteBuffer data) {
-        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-        if (unused == null) {
-            unused = RenderSystem.getDevice().createBuffer(() -> "Horizon Cache / wait", GpuBuffer.USAGE_COPY_DST, 8);
-        }
-        // The game lets everything finish after a copy, but not before one. Earlier passes may still
-        // read the old values, so this copy comes first.
-        encoder.writeToBuffer(unused.slice(), ByteBuffer.allocateDirect(8));
-        encoder.writeToBuffer(uniforms.snapshot().slice(0, data.capacity()), data);
+        // Earlier passes may still read the old values.
+        Finish.earlierPasses();
+        RenderSystem.getDevice().createCommandEncoder().writeToBuffer(uniforms.snapshot().slice(0, data.capacity()), data);
     }
 }

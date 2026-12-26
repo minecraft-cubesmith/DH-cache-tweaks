@@ -35,12 +35,20 @@ import org.joml.Matrix4f;
 public final class SavedImage {
     /** More textures than any known pack fills for this terrain. */
     public static final int MOST_COLORS = 4;
+    /** The depth of the saved terrain, of the chunks, and of Distant Horizons without water and with it. */
+    private static final List<String> WATER_INPUTS = List.of("SavedTerrain", "Chunks", "Terrain", "Drawn");
     private static final int UNIFORM_SIZE = 2 * 64 + 16;
 
     /** What is reused: the depth, then the colours. */
     private final Copies saved = new Copies("saved");
     private final ByteBuffer uniforms = ByteBuffer.allocateDirect(UNIFORM_SIZE).order(ByteOrder.nativeOrder());
+    private final boolean water;
     private Program reuse;
+
+    /** @param water whether this is the image of the water, which lies on top of the terrain of another image */
+    public SavedImage(boolean water) {
+        this.water = water;
+    }
 
     /** Where the colours of the terrain are drawn that is kept. */
     public List<GpuTextureView> colors() {
@@ -103,7 +111,8 @@ public final class SavedImage {
             release();
             for (GpuFormat format : formats) {
                 GpuTexture texture = RenderSystem.getDevice().createTexture("Horizon Cache / " + name,
-                    GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                    GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_COPY_SRC
+                        | GpuTexture.USAGE_TEXTURE_BINDING,
                     format, width, height, 1, 1);
                 textures.add(texture);
                 views.add(RenderSystem.getDevice().createTextureView(texture));
@@ -128,15 +137,35 @@ public final class SavedImage {
 
     /** Prepares everything that can fail, and empties the image. */
     public void prepare(GpuTextureView depth, List<GpuTextureView> colors) {
-        List<GpuFormat> formats = formats(colors);
-        GpuFormat depthFormat = depth.texture().getFormat();
-        reuse = program(reuse, "reuse", "Reuse", formats, depthFormat);
-        saved.prepare(formats(withDepth(depth, colors)), depth.getWidth(0), depth.getHeight(0));
+        create(depth, colors);
         // Where the depth is empty, the colours are not used.
         RenderSystem.getDevice().createCommandEncoder().clearDepthTexture(depth().texture(), 0);
     }
 
-    private static Program program(Program old, String name, String block, List<GpuFormat> formats, GpuFormat depth) {
+    private void create(GpuTextureView depth, List<GpuTextureView> colors) {
+        reuse = program(reuse, water ? "water" : "reuse", "Reuse", formats(colors), depth.texture().getFormat(), water);
+        saved.prepare(formats(withDepth(depth, colors)), depth.getWidth(0), depth.getHeight(0));
+    }
+
+    /**
+     * Prepares the image of the water. It begins with the depth of the saved terrain, so that hills hide water, and
+     * with what the textures of the shader pack hold before any water is drawn, because water is mixed with that.
+     */
+    public void prepareOver(SavedImage terrain, GpuTextureView depth, List<GpuTextureView> colors) {
+        create(depth, colors);
+        copy(terrain.depth().texture(), depth().texture());
+        for (int i = 0; i < colors.size(); i++) {
+            copy(colors.get(i).texture(), colors().get(i).texture());
+        }
+    }
+
+    static void copy(GpuTexture from, GpuTexture to) {
+        RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(from, to, 0, 0, 0, 0, 0,
+            from.getWidth(0), from.getHeight(0));
+    }
+
+    private static Program program(Program old, String name, String block, List<GpuFormat> formats, GpuFormat depth,
+                                   boolean water) {
         if (old != null && !old.pipeline.isClosed() && old.formats.equals(formats) && old.depth == depth) {
             return old;
         }
@@ -144,7 +173,7 @@ public final class SavedImage {
             old.pipeline.close();
         }
         RenderPassLayout layout = layout(formats, depth);
-        CompiledRenderPipeline pipeline = compile(RenderSystem.getPipelineBuilder(), layout, name, block, formats.size());
+        CompiledRenderPipeline pipeline = compile(RenderSystem.getPipelineBuilder(), layout, name, block, formats.size(), water);
         if (pipeline == null) {
             throw new IllegalStateException("cannot compile the shader " + name);
         }
@@ -162,12 +191,17 @@ public final class SavedImage {
     }
 
     static CompiledRenderPipeline compile(PipelineBuilder builder, RenderPassLayout layout, String shader, String block,
-                                          int colors) {
+                                          int colors, boolean water) {
         BindGroupLayout.Builder group = BindGroupLayout.builder()
             .withUniform(block, UniformType.UNIFORM_BUFFER)
             .withUniform("SavedDepth", UniformType.COMBINED_IMAGE_SAMPLER);
         for (int i = 0; i < colors; i++) {
             group.withUniform("SavedColor" + i, UniformType.COMBINED_IMAGE_SAMPLER);
+        }
+        if (water) {
+            for (String depth : WATER_INPUTS) {
+                group.withUniform(depth, UniformType.COMBINED_IMAGE_SAMPLER);
+            }
         }
         Identifier name = Identifier.fromNamespaceAndPath("horizoncache", shader);
         RenderPipeline.Builder description = RenderPipeline.builder()
@@ -178,7 +212,9 @@ public final class SavedImage {
             .withBindGroupLayout(group.build())
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
             .withCull(false)
-            .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true));
+            .withDepthStencilState(new DepthStencilState(
+                // The shader compares the depth of water itself, because it needs some tolerance.
+                water ? CompareOp.ALWAYS_PASS : CompareOp.GREATER_THAN, true));
         for (int i = 0; i < colors; i++) {
             description.withColorTargetState(i, ColorTargetState.DEFAULT);
         }
@@ -221,6 +257,22 @@ public final class SavedImage {
         reuse.run(depth, colors, uniforms, now, this::bindSaved);
     }
 
+    /**
+     * Fills the textures of this frame with the saved water.
+     *
+     * @param depths what the shader compares with, in the order of its inputs
+     */
+    public void drawWater(GpuTextureView depth, List<GpuTextureView> colors, List<GpuTextureView> depths,
+                          Matrix4f toSaved, Matrix4f toNow, View now, int pixels, boolean show) {
+        fill(toSaved, toNow, now, pixels, show ? 1 : 0);
+        reuse.run(depth, colors, uniforms, now, (pass, sampler) -> {
+            bindSaved(pass, sampler);
+            for (int i = 0; i < depths.size(); i++) {
+                pass.setUniform(WATER_INPUTS.get(i), depths.get(i), sampler);
+            }
+        });
+    }
+
     public void release() {
         saved.release();
     }
@@ -229,9 +281,15 @@ public final class SavedImage {
     static final class Sources implements ShaderSource {
         @Override
         public String getShader(Identifier name, ShaderType type) {
-            String file = "/horizoncache/" + name.getPath() + (type == ShaderType.VERTEX ? ".vsh" : ".fsh");
+            // Both images are moved by the same shader. Water only adds a few comparisons.
+            String file = "/horizoncache/reuse" + (type == ShaderType.VERTEX ? ".vsh" : ".fsh");
             try (InputStream stream = SavedImage.class.getResourceAsStream(file)) {
-                return stream == null ? null : new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                if (stream == null) {
+                    return null;
+                }
+                String source = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                return name.getPath().equals("water")
+                    ? source.replaceFirst("(#version \\d+\n)", "$1#define WATER\n") : source;
             } catch (IOException exception) {
                 return null;
             }

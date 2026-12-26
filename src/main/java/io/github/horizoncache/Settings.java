@@ -29,6 +29,7 @@ public final class Settings {
     public boolean steady = true;
     public boolean needed = true;
     public boolean takeTurns = true;
+    public boolean water = true;
     public boolean skipHidden = true;
     public boolean skipCovered = true;
     /** In blocks. 0 is without a limit. */
@@ -96,6 +97,10 @@ public final class Settings {
                 # one frame does not have to do both.
                 take_turns=%s
 
+                # Saves the image of distant water too. If the water of the shader pack has waves, they
+                # move in steps beyond start_blocks. Needs a pack made by vanilla-plus-dh-patcher.
+                water=%s
+
                 # Does not send faces of distant terrain that point away from you. Does not change
                 # the image. Works with enabled=false too.
                 skip_hidden_faces=%s
@@ -115,8 +120,8 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, takeTurns, skipHidden,
-                    skipCovered, plants, measure, show));
+                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, takeTurns, water,
+                    skipHidden, skipCovered, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
             System.out.println("[Horizon Cache] Cannot write " + file + ": " + exception);
@@ -135,6 +140,7 @@ public final class Settings {
         steady = flag(values, "steady", steady);
         needed = flag(values, "only_if_needed", needed);
         takeTurns = flag(values, "take_turns", takeTurns);
+        water = flag(values, "water", water);
         skipHidden = flag(values, "skip_hidden_faces", skipHidden);
         skipCovered = flag(values, "skip_covered", skipCovered);
         enabled = flag(values, "enabled", enabled);

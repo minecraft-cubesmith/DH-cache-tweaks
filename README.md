@@ -5,8 +5,7 @@ A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant
 draws the distant part only when something has changed, and reuses its image otherwise. What it does
 draw needs fewer vertices, because faces that point away from you are not sent.
 
-**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. 0.6.0 did as well. What is new in 0.7.0
-and 0.8.0 has not. No frame rates have been compared. See "What was tested".
+**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. 0.6.0 did as well. 0.8.0 did too. What is new in 0.9.0 has not. No frame rates have been compared. See "What was tested".
 
 ## What happens in a frame
 
@@ -16,7 +15,7 @@ and 0.8.0 has not. No frame rates have been compared. See "What was tested".
   uses the depth of every pixel, so walking and turning are both corrected.
 - **What the image does not have:** sections that come into view at the edge of the screen, and
   sections that Distant Horizons has loaded or changed, are drawn normally on top.
-- **Water** is always drawn.
+- **Water** beyond the same distance is saved too, see "Distant water". Closer water is always drawn.
 
 With `only_if_needed`, distant terrain is drawn again only if
 
@@ -34,6 +33,20 @@ The mod Shadow Pause saves the shadows of the terrain in a similar way, and the 
 With `take_turns`, distant terrain waits for the next frame if the shadows have just been drawn. It never
 waits twice in a row. A movement may then shift something by 15 pixels instead of 10. Missing
 terrain, a zoom and a first image do not wait. The average stays the same; the slowest frames get shorter.
+
+## Distant water
+
+With `water`, distant water gets an image of its own. It is drawn right after the image of the terrain, with the
+same camera, and it is reused for as long. A second full-screen pass puts it on top of the terrain:
+
+- Water that was drawn normally in this frame wins, because water that is mixed twice is too dark. The image
+  begins 64 blocks earlier than needed, so there is no gap between the two.
+- Chunks hide it, with the depth of this frame. While the image is drawn, the shader pack sees no chunks.
+  Otherwise water behind a tree would be missing once you move.
+- Hills hide it as well. A tolerance of a few percent keeps shallow water in front of its ground.
+
+If the water of a shader pack has waves, they move in steps in the distance. This only works with a pack made by
+vanilla-plus-dh-patcher, because others may mix water with the image behind it. It needs `enabled` too.
 
 ## No flicker between redraws
 
@@ -66,7 +79,8 @@ four sides. The image stays the same. This also works for close LODs and with
 Distant Horizons also has terrain where there are chunks. A pack made by vanilla-plus-dh-patcher
 throws it away pixel by pixel: up to the render distance minus its option `VPDH_OVERLAP`, and up to the
 render distance in height. With `skip_covered`, a buffer is not sent if the box around all of its vertices
-is inside of that space, with a margin of 2 blocks. This also works for water. Other shader packs have
+is inside of that space, with a margin of 2 blocks. Up to 0.8.0, one plant that began a block before the corner of
+its section was enough to always send that buffer. This also works for water. Other shader packs have
 other rules, so nothing is left out with them.
 
 `plants_blocks` can leave out distant grass and flowers as well. That does change the image.
@@ -92,11 +106,15 @@ file apply within a second.
 | `pixels` | `10` | Draw again after this much movement on the screen, 1 to 24. 3, the default up to 0.5.0, becomes 10 |
 | `steady` | `true` | Always draw the image with the same pixels, see above |
 | `take_turns` | `true` | Wait one frame if Shadow Pause has just drawn the shadows again |
+| `water` | `true` | Save the image of distant water too |
 | `skip_hidden_faces` | `true` | Do not send faces that point away from you |
 | `skip_covered` | `true` | Do not send terrain and water where the shader pack shows only chunks |
 | `plants_blocks` | `0` | Distant plants up to this distance, 64 to 1024. 0 is no limit |
 | `measure` | `false` | Writes GPU times to the log every 10 seconds, also with `enabled=false` |
 | `show` | `false` | Colours everything that is reused |
+
+Every 30 seconds, one line in the log says how many vertices were left out because chunks cover them, and how much
+water was sent.
 
 ## Limits
 
@@ -111,12 +129,25 @@ file apply within a second.
 
 ## What was tested
 
+The water ran in the scene that is described below, with trees, hills and chunks in front of it. Every frame was
+compared with one that draws all water:
+
+| | Pixels where water is missing or too much | Difference of the colour, of 255 | Vertices sent |
+|---|---|---|---|
+| Still | 0.03 % | 1.0 | 23 % |
+| Walking | 0.06 % | 1.4 | 25 % |
+| Flying, 11 blocks per second | 0.07 % | 1.4 | 27 % |
+| Walking and turning, 30 degrees per second | 0.05 % | 0.4 | 43 % |
+| Two normal frames, for comparison | 0.06 % | 1.9 | 100 % |
+
+No pixel had water twice. The four mixins of 0.9.0 were applied to the classes of Iris 1.12.4.
+
 `build.sh` runs the tests of the schedule, the matrices, the settings and the hidden faces.
 The last one writes random sections in the vertex format of Distant Horizons and checks from
 24 000 positions that no visible face is missing.
 
 `take_turns` ran in this scene with a stand-in for Shadow Pause: a redraw that met new shadows came one frame
-later, all others stayed. The three mixins of 0.7.0, which 0.8.0 has not changed, were applied to the classes of Iris 1.12.4 together with its own mixins. Those of
+later, all others stayed. The mixins of
 earlier versions were applied with Mixin 0.8.7 and MixinExtras 0.5.0 to the drawing and
 upload code of Iris 1.12.4, with stand-ins for the rest of Iris. The right index ranges
 arrived at the render pass.

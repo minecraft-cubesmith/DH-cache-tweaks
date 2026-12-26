@@ -160,6 +160,17 @@ public final class FacesTest {
         check(!new Bounds(0, 0, 0, 1, 1, 1).isWithin(0, 0, 0, 0, 100), "an unknown distance skips nothing");
         check(!new Bounds(0, 0, 0, 1, 1, 1).isWithin(0, 0, 0, -16, 100), "a negative distance skips nothing");
         check(Bounds.of(ByteBuffer.allocate(40), 2) == null, "another vertex format is not measured");
+        // A flower that begins one block before the corner of its section, and one that begins below it.
+        ByteBuffer flower = ByteBuffer.allocate(4 * Faces.VERTEX).order(ByteOrder.nativeOrder());
+        for (int corner = 0; corner < 4; corner++) {
+            flower.putShort(corner * Faces.VERTEX, (short) (corner % 2 == 0 ? -1 : 1));
+            flower.putShort(corner * Faces.VERTEX + 2, (short) (corner < 2 ? -3 : 70));
+            flower.putShort(corner * Faces.VERTEX + 4, (short) (corner % 2 == 0 ? -1 : 2));
+        }
+        Bounds small = Bounds.of(flower, 4);
+        check(small.equals(new Bounds(-1, -3, -1, 1, 70, 2)), "places before the corner are negative");
+        check(small.isWithin(20, -60, 20, 176, 192), "such a buffer can be covered");
+        check(!small.isWithin(-175, -60, 0, 176, 192), "the part before the corner counts");
     }
 
     private static void checkOddData() {

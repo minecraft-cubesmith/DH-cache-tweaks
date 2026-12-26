@@ -20,6 +20,8 @@
   "horizoncache.hidden.tooltip": "Does not send the sides of distant terrain that you cannot see from where you are. Fewer vertices, same image.",
   "horizoncache.turns": "Take Turns With Shadows",
   "horizoncache.turns.tooltip": "If Shadow Pause has just drawn the shadows again, distant terrain waits for the next frame. This makes the slowest frames shorter. Does nothing without Shadow Pause.",
+  "horizoncache.water": "Reuse distant water",
+  "horizoncache.water.tooltip": "Saves the image of distant water together with the terrain, instead of drawing it in every frame. If the water of the shader pack has waves, they move in steps beyond the start distance. Needs a pack made by vanilla-plus-dh-patcher.",
   "horizoncache.covered": "Skip what chunks cover",
   "horizoncache.covered.tooltip": "Does not send terrain and water of Distant Horizons where the shader pack shows only chunks. Fewer vertices and the same image. Needs a pack made by vanilla-plus-dh-patcher.",
   "horizoncache.plants": "Distant plants up to",

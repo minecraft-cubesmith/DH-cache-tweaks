@@ -1,5 +1,6 @@
 package io.github.horizoncache;
 
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainRenderPass;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApiTerrainBufferContainer;
@@ -40,6 +41,7 @@ public final class HorizonCache {
     private static final int REDRAWN = 1;
     private static final int REUSED = 2;
     private static final long REPORT_INTERVAL = 10_000_000_000L;
+    private static final long SUMMARY_INTERVAL = 30_000_000_000L;
     /** Blocks along the side of a section with the finest detail. */
     private static final int SECTION = 64;
     /** The option of vanilla-plus-dh-patcher for blocks where both chunks and distant terrain are drawn. */
@@ -48,23 +50,34 @@ public final class HorizonCache {
     /** Tests replace this one, because they need longer for a frame than a graphics card. */
     static LongSupplier clock = System::nanoTime;
     private static final Schedule SCHEDULE = new Schedule();
-    private static final SavedImage IMAGE = new SavedImage();
+    private static final SavedImage IMAGE = new SavedImage(false);
+    private static final SavedImage WATER = new SavedImage(true);
+    /** Copies of whole depth textures. */
+    private static final DepthCopies DEPTHS = new DepthCopies();
     private static final GpuTimer TIMER = new GpuTimer();
     private static final FixedCamera CAMERA = new FixedCamera();
     private static final View NOW = new View();
     private static final Light LIGHT = new Light();
     /** What the image shows, with a number that is another one if the section gets new vertices. */
     private static final Map<Object, Integer> SAVED = new IdentityHashMap<>();
+    /** What the image of the water shows, in the same way. Empty if there is none. */
+    private static final Map<Object, Integer> SAVED_WATER = new IdentityHashMap<>();
     /** What does not have to be drawn in this frame. */
     private static final Map<Object, Boolean> SKIPPED = new IdentityHashMap<>();
 
     /** Whether terrain is drawn into the textures of the mod. */
     private static boolean recording;
+    /** The same for water. */
+    private static boolean recordingWater;
+    /** Whether the image has the camera of the image before it, and not the one of this frame. */
+    private static boolean older;
     /** From where the terrain is drawn, or null for the camera of this frame. */
     private static Vec3 position;
     /** Within this distance, the shader pack throws away the terrain, because chunks are there. 0 is unknown. */
     private static float coveredRadius;
     private static float coveredHeight;
+    /** Whether the shader pack is from vanilla-plus-dh-patcher. Others may mix water with the image behind it. */
+    private static boolean knownPack;
     private static final Shadows SHADOWS = new Shadows();
     /** Whether the shadows were drawn again in this frame, which takes long too. */
     private static boolean shadowsAreNew;
@@ -74,10 +87,162 @@ public final class HorizonCache {
     private static int frames;
     private static long vertices;
     private static long drawnVertices;
+    private static long coveredVertices;
+    private static long coveredBuffers;
+    private static long waterVertices;
+    private static long drawnWater;
+    private static int summaryFrames;
+    private static long lastSummary = clock.getAsLong();
     private static final int[] CAUSES = new int[Schedule.Cause.values().length];
     private static long lastReport = clock.getAsLong();
 
     private HorizonCache() {
+    }
+
+    /**
+     * What water is compared with.
+     *
+     * @param terrain depth of Distant Horizons, without water
+     * @param chunks depth of everything else
+     * @param packChunks the copy of it that the shader pack reads
+     */
+    public record Depths(GpuTextureView terrain, GpuTextureView chunks, GpuTexture packChunks) {
+    }
+
+    /** Replaces the method of Iris that draws the water. */
+    public static void drawWater(IrisRenderingPipeline pipeline, RenderFramebuffer target, Depths depths,
+                                 EDhApiTerrainRenderPass pass, IDhApiReadOnlyList<?> terrain, Original original) {
+        List<Object> direct = null;
+        try {
+            if (canKeepWater(target, depths)) {
+                if (kind == REDRAWN) {
+                    keepWater(pipeline, target, depths, pass, terrain, original);
+                }
+                direct = directWater(terrain);
+            }
+        } catch (RuntimeException exception) {
+            fail(exception);
+            direct = null;
+        }
+        if (direct == null) {
+            SAVED_WATER.clear();
+            original.draw(pass, terrain);
+            return;
+        }
+        original.draw(pass, new Selection(direct));
+        try {
+            // Afterwards, because this water must not be drawn a second time.
+            showWater(target, depths);
+        } catch (RuntimeException exception) {
+            fail(exception);
+        }
+    }
+
+    private static boolean canKeepWater(RenderFramebuffer target, Depths depths) {
+        if (broken || !SETTINGS.water || !knownPack || depths == null
+            || kind != REDRAWN && (kind != REUSED || SAVED_WATER.isEmpty())) {
+            return false;
+        }
+        List<GpuTextureView> colors = target.getColorViews();
+        return !colors.isEmpty() && colors.size() <= SavedImage.MOST_COLORS && target.getDepthView() != null
+            && depths.terrain != null && depths.chunks != null && depths.packChunks != null;
+    }
+
+    /** Draws distant water into its image, with the camera of the terrain that was just saved. */
+    private static void keepWater(IrisRenderingPipeline pipeline, RenderFramebuffer target, Depths depths,
+                                  EDhApiTerrainRenderPass pass, IDhApiReadOnlyList<?> terrain, Original original) {
+        SAVED_WATER.clear();
+        List<Object> distant = new ArrayList<>();
+        // One section more than needed. It fills the gap to the water that is drawn in every frame.
+        double start = Math.max(start() - SECTION, renderDistance());
+        for (int i = 0; i < terrain.size(); i++) {
+            IDhApiTerrainBufferContainer section = (IDhApiTerrainBufferContainer) terrain.get(i);
+            if (count(section.getVboTransparentWrappers()) > 0 && distance(section) >= start) {
+                distant.add(section);
+                SAVED_WATER.put(section, state(section.getVboTransparentWrappers()));
+            }
+        }
+        if (distant.isEmpty()) {
+            return;
+        }
+        Finish.earlierPasses();
+        WATER.prepareOver(IMAGE, target.getDepthView(), target.getColorViews());
+        FrameUniforms uniforms = pipeline.getFrameUniforms();
+        recording = true;
+        recordingWater = true;
+        position = older ? savedPosition() : null;
+        // The shader pack leaves out water behind chunks, but they may be somewhere else in the next frames.
+        SavedImage.copy(DEPTHS.empty(depths.packChunks), depths.packChunks);
+        try {
+            CAMERA.begin(uniforms, steady(uniforms), older);
+            original.draw(pass, new Selection(distant));
+        } finally {
+            recording = false;
+            recordingWater = false;
+            position = null;
+            CAMERA.end();
+            Finish.earlierPasses();
+            SavedImage.copy(depths.chunks.texture(), depths.packChunks);
+        }
+    }
+
+    /** Water that the image does not have, and everything close. */
+    private static List<Object> directWater(IDhApiReadOnlyList<?> terrain) {
+        List<Object> direct = new ArrayList<>();
+        double start = start();
+        double height = Minecraft.getInstance().level.getHeight();
+        for (int i = 0; i < terrain.size(); i++) {
+            IDhApiTerrainBufferContainer section = (IDhApiTerrainBufferContainer) terrain.get(i);
+            IDhApiVertexBufferWrapper[] buffers = section.getVboTransparentWrappers();
+            int count = count(buffers);
+            if (count == 0) {
+                continue;
+            }
+            waterVertices += count;
+            Integer before = SAVED_WATER.get(section);
+            if (before == null || before != state(buffers) || distance(section) < start
+                || !covers(section, height, SETTINGS.pixels)) {
+                direct.add(section);
+            }
+        }
+        return direct;
+    }
+
+    private static void showWater(RenderFramebuffer target, Depths depths) {
+        if (SAVED_WATER.isEmpty()) {
+            return;
+        }
+        GpuTextureView depth = target.getDepthView();
+        Finish.earlierPasses();
+        List<GpuTextureView> inputs = List.of(IMAGE.depth(), depths.chunks, depths.terrain, DEPTHS.now(depth));
+        boolean previous = ImmediateState.temporarilyIgnorePass;
+        ImmediateState.temporarilyIgnorePass = true;
+        try {
+            WATER.drawWater(depth, target.getColorViews(), inputs, SCHEDULE.toSaved(NOW), SCHEDULE.toNow(NOW), NOW,
+                SETTINGS.pixels, SETTINGS.show);
+        } finally {
+            ImmediateState.temporarilyIgnorePass = previous;
+        }
+    }
+
+    /** Closer terrain is cut off pixel by pixel where chunks begin, and that border moves. */
+    private static double start() {
+        return Math.max(SETTINGS.start, renderDistance());
+    }
+
+    private static double renderDistance() {
+        return Minecraft.getInstance().options.getEffectiveRenderDistance() * 16;
+    }
+
+    /** From the camera to the closest place of a section, without the height. */
+    private static double distance(IDhApiTerrainBufferContainer section) {
+        DhApiVec3i corner = section.getMinCornerBlockPos();
+        double size = size(section);
+        return Math.hypot(outside(corner.x - NOW.x, size), outside(corner.z - NOW.z, size));
+    }
+
+    private static Vec3 savedPosition() {
+        return new Vec3(SCHEDULE.saved().x, SCHEDULE.saved().y, SCHEDULE.saved().z);
     }
 
     /** Replaces the method of Iris that draws one kind of terrain. */
@@ -104,6 +269,7 @@ public final class HorizonCache {
         long time = clock.getAsLong();
         SETTINGS.refresh(time);
         report(time);
+        summarize(time);
         SKIPPED.clear();
         kind = UNCHANGED;
         startTimer();
@@ -129,8 +295,9 @@ public final class HorizonCache {
         if (!again) {
             CAMERA.remember(uniforms);
         }
+        older = again;
         recording = true;
-        position = again ? new Vec3(SCHEDULE.saved().x, SCHEDULE.saved().y, SCHEDULE.saved().z) : null;
+        position = again ? savedPosition() : null;
         try {
             CAMERA.begin(uniforms, steady(uniforms), again);
             original.draw(EDhApiTerrainRenderPass.OPAQUE, selection);
@@ -165,12 +332,14 @@ public final class HorizonCache {
      */
     private static void findCovered() {
         coveredRadius = 0;
-        if (!SETTINGS.skipCovered) {
-            return;
-        }
+        knownPack = false;
         Iris.getCurrentPack().ifPresent(pack -> {
             var options = pack.getShaderPackOptions().getOptionValues();
             if (!options.getOptionSet().getStringOptions().containsKey(OVERLAP)) {
+                return;
+            }
+            knownPack = true;
+            if (!SETTINGS.skipCovered) {
                 return;
             }
             try {
@@ -193,11 +362,11 @@ public final class HorizonCache {
 
     /** Where the terrain is drawn, in place of the textures of the shader pack. */
     public static List<GpuTextureView> colors(List<GpuTextureView> original) {
-        return recording ? IMAGE.colors() : original;
+        return recording ? (recordingWater ? WATER : IMAGE).colors() : original;
     }
 
     public static GpuTextureView depth(GpuTextureView original) {
-        return recording ? IMAGE.depth() : original;
+        return recording ? (recordingWater ? WATER : IMAGE).depth() : original;
     }
 
     /** The place that Iris subtracts from the places of the sections. */
@@ -245,8 +414,7 @@ public final class HorizonCache {
             return List.of();
         }
         look(pipeline, depth);
-        // Closer terrain is cut off pixel by pixel where chunks begin, and that border moves.
-        double start = Math.max(SETTINGS.start, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
+        double start = start();
         double height = Minecraft.getInstance().level.getHeight();
         long time = clock.getAsLong();
         Schedule.Limits limits = new Schedule.Limits(SETTINGS.interval * 10_000_000L, SETTINGS.needed, SETTINGS.pixels,
@@ -263,11 +431,7 @@ public final class HorizonCache {
             if (count == 0) {
                 continue;
             }
-            DhApiVec3i corner = section.getMinCornerBlockPos();
-            double x = corner.x - NOW.x;
-            double z = corner.z - NOW.z;
-            double size = size(section);
-            boolean far = Math.hypot(outside(x, size), outside(z, size)) >= start;
+            boolean far = distance(section) >= start;
             if (far) {
                 distant.add(section);
                 distantVertices += count;
@@ -330,6 +494,17 @@ public final class HorizonCache {
     /** Called for everything that is sent to the graphics card. */
     static void countDrawn(int count) {
         drawnVertices += count;
+    }
+
+    /** Called for every buffer that is not sent, because chunks cover it. */
+    static void countCovered(int count) {
+        coveredVertices += count;
+        coveredBuffers++;
+    }
+
+    /** Called for all water that is sent. */
+    public static void countWater(int indices) {
+        drawnWater += indices / 6 * 4;
     }
 
     /** How far the camera is outside of a range of this size. */
@@ -425,8 +600,11 @@ public final class HorizonCache {
 
     private static void forget() {
         SAVED.clear();
+        SAVED_WATER.clear();
         SCHEDULE.invalidate();
         IMAGE.release();
+        WATER.release();
+        DEPTHS.release();
     }
 
     private static void fail(RuntimeException exception) {
@@ -436,6 +614,7 @@ public final class HorizonCache {
         System.out.println("[Horizon Cache] Switched off until the next start of the game: " + exception);
         exception.printStackTrace(System.out);
         SAVED.clear();
+        SAVED_WATER.clear();
         SCHEDULE.invalidate();
     }
 
@@ -468,6 +647,25 @@ public final class HorizonCache {
     private static void timerFailed(RuntimeException exception) {
         timerBroken = true;
         System.out.println("[Horizon Cache] Cannot measure on this graphics card: " + exception);
+    }
+
+    /** One line that shows whether leaving things out works. It costs nothing, so it does not need a setting. */
+    private static void summarize(long now) {
+        summaryFrames++;
+        if (now - lastSummary < SUMMARY_INTERVAL) {
+            return;
+        }
+        double each = 1e6 * summaryFrames;
+        System.out.printf(Locale.ROOT, "[Horizon Cache] Per frame, in million vertices: %.2f in %.0f buffers left out "
+            + "because chunks cover them, %.2f of water sent%s%n", coveredVertices / each,
+            (double) coveredBuffers / summaryFrames, drawnWater / each, waterVertices == 0 ? ", no image of the water"
+                : String.format(Locale.ROOT, " instead of %.2f", waterVertices / each));
+        lastSummary = now;
+        summaryFrames = 0;
+        coveredVertices = 0;
+        coveredBuffers = 0;
+        waterVertices = 0;
+        drawnWater = 0;
     }
 
     private static void report(long now) {

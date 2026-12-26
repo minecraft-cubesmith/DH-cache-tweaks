@@ -31,7 +31,8 @@ public final class SettingsPage implements ConfigEntryPoint {
                     () -> settings.pixels))
                 .addOption(flag(builder, "steady", true, value -> settings.steady = value, () -> settings.steady))
                 .addOption(flag(builder, "turns", true, value -> settings.takeTurns = value,
-                    () -> settings.takeTurns)))
+                    () -> settings.takeTurns))
+                .addOption(flag(builder, "water", true, value -> settings.water = value, () -> settings.water)))
             .addOptionGroup(builder.createOptionGroup()
                 .addOption(flag(builder, "hidden", true, value -> settings.skipHidden = value,
                     () -> settings.skipHidden))

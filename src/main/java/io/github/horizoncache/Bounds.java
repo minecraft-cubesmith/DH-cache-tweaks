@@ -21,17 +21,15 @@ record Bounds(int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
         int lowX = Integer.MAX_VALUE;
         int lowY = Integer.MAX_VALUE;
         int lowZ = Integer.MAX_VALUE;
-        int highX = 0;
-        int highY = 0;
-        int highZ = 0;
+        int highX = Integer.MIN_VALUE;
+        int highY = Integer.MIN_VALUE;
+        int highZ = Integer.MIN_VALUE;
         for (int place = data.position(); place < data.limit(); place += Faces.VERTEX) {
-            int x = Short.toUnsignedInt(data.getShort(place));
-            int y = Short.toUnsignedInt(data.getShort(place + 2));
-            int z = Short.toUnsignedInt(data.getShort(place + 4));
-            // Something below the corner of the section would look like a huge number.
-            if (y > Short.MAX_VALUE) {
-                return null;
-            }
+            // Plants and other models may begin one block before the corner of their section. Iris reads
+            // these numbers as negative too, and no section is large enough to need the largest positive ones.
+            int x = data.getShort(place);
+            int y = data.getShort(place + 2);
+            int z = data.getShort(place + 4);
             lowX = Math.min(lowX, x);
             lowY = Math.min(lowY, y);
             lowZ = Math.min(lowZ, z);
