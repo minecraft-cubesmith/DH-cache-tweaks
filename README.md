@@ -5,7 +5,7 @@ A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant
 draws the distant part only in some frames, and reuses its image in the others. What it does
 draw needs fewer vertices, because faces that point away from you are not sent.
 
-**Experimental.** Version 0.1.0 ran in the game. What is new in 0.2.0 has not, and no frame
+**Experimental.** Version 0.1.0 ran in the game. What is new in 0.3.0 has not, and no frame
 rates have been measured. See "What was tested".
 
 ## What happens in a frame
@@ -26,6 +26,20 @@ Distant terrain is drawn again after 0.1 seconds, or earlier if
 
 The number of frames per image is always odd and at least three. The anti-aliasing of shader
 packs repeats after 8 frames, and an even number would show only some of its positions.
+
+## No change with each redraw
+
+Far away, many faces are smaller than a pixel. One image shows a single face per pixel: the
+sunny or the dark side of a tree. The next one has another offset of the anti-aliasing and
+hits another face. Normally the anti-aliasing averages that over many frames, but it cannot
+do so with an image that is kept for longer. Up to 0.2.0, distant forests therefore changed
+their colours with every redraw.
+
+With `smooth`, every new image counts a sixteenth, and what is shown is the average. The old
+average is moved to where it belongs now, and limited to the colours that the new image has
+around each pixel, so that changed terrain leaves no traces. The outline against the sky is
+averaged as well. This happens only in frames that draw the terrain again. It needs about
+100 MB more video memory at 1600 x 900.
 
 ## Fewer vertices
 
@@ -56,6 +70,7 @@ file apply within a second.
 | `start_blocks` | `256` | Terrain beyond this is reused, 128 to 1024. Never less than the render distance |
 | `seconds` | `0.10` | Draw again after this time, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
 | `pixels` | `3` | Draw again after this much movement on the screen, 1 to 10 |
+| `smooth` | `true` | Show the average of the last images instead of the last one |
 | `skip_hidden_faces` | `true` | Do not send faces that point away from you |
 | `plants_blocks` | `0` | Distant plants up to this distance, 64 to 1024. 0 is no limit |
 | `measure` | `false` | Writes GPU times to the log every 10 seconds, also with `enabled=false` |
@@ -66,6 +81,9 @@ file apply within a second.
 - The frame that draws distant terrain costs a little more than one without the mod. If
   the difference between frames is visible as stutter, lower `seconds`.
 - What a hill hid in the saved image is filled with what is behind it, for a few frames.
+- After loading a world, distant forests need some redraws until their colours are steady.
+- `smooth` mixes outlines with the sky that is already in the first texture of the pack. A
+  pack that calculates light later may get thin dark outlines.
 - Light and weather on distant terrain are up to `seconds` old.
 - Anti-aliasing of distant terrain gets its different samples only when it is drawn again.
 - It depends on internal parts of Iris and may need an update when Iris changes. If something
@@ -84,7 +102,9 @@ arrived at the render pass.
 `scene/scene.sh` runs the mod with the real graphics code of Minecraft 26.4.1 (Vulkan, with
 validation layers), on a software driver, without a window. Iris and Distant Horizons are
 replaced by small stand-ins and the terrain is made up. It compares each reused frame with
-one that draws everything.
+one that draws everything. "stability" compares consecutive redraws: 8.2 % of the reused
+terrain changed visibly without `smooth` and 0.12 % with it. Without the mod it is 0.10 %
+per frame. While walking: 8.6, 0.23 and 0.28 %.
 
 ## Build
 

@@ -102,6 +102,7 @@ public final class HorizonCache {
             return;
         }
         // Nothing of Iris is caught here. Its errors should look like they do without this mod.
+        boolean smooth = SETTINGS.smooth;
         Selection selection = new Selection(distant);
         original.draw(EDhApiTerrainRenderPass.OPAQUE, selection);
         original.draw(EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO, closeEnough(selection));
@@ -109,7 +110,11 @@ public final class HorizonCache {
             SKIPPED.put(section, true);
         }
         try {
-            IMAGE.save(target.getDepthView(), target.getColorViews());
+            if (smooth) {
+                IMAGE.average(target.getDepthView(), target.getColorViews(), NOW, 2 * startDistance());
+            } else {
+                IMAGE.save(target.getDepthView(), target.getColorViews());
+            }
             SCHEDULE.drawn(pipeline, NOW, time);
         } catch (RuntimeException exception) {
             fail(exception);
@@ -131,7 +136,7 @@ public final class HorizonCache {
         }
         look(pipeline, depth);
         // Closer terrain is cut off pixel by pixel where chunks begin, and that border moves.
-        double start = Math.max(SETTINGS.start, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
+        double start = startDistance();
         int height = Minecraft.getInstance().level.getHeight();
         boolean reuse = SCHEDULE.canReuse(pipeline, NOW, System.nanoTime(),
             SETTINGS.interval * 10_000_000L, SETTINGS.pixels, start);
@@ -187,7 +192,10 @@ public final class HorizonCache {
         if (distant.isEmpty()) {
             return distant;
         }
-        IMAGE.prepare(depth, colors);
+        IMAGE.prepare(depth, colors, SETTINGS.smooth);
+        if (SETTINGS.smooth) {
+            IMAGE.before(colors);
+        }
         for (Object section : distant) {
             SAVED.put(section, count((IDhApiTerrainBufferContainer) section));
         }
@@ -221,6 +229,10 @@ public final class HorizonCache {
     /** Called for everything that is sent to the graphics card. */
     static void countDrawn(int count) {
         drawnVertices += count;
+    }
+
+    private static double startDistance() {
+        return Math.max(SETTINGS.start, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
     }
 
     /** How far the camera is outside of a range of this size. */

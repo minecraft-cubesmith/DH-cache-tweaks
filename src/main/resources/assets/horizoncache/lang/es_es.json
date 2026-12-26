@@ -12,6 +12,8 @@
   "horizoncache.pixels": "Movimiento permitido",
   "horizoncache.pixels.tooltip": "Vuelve a dibujar antes si al moverte algo se ha desplazado estos píxeles. Bájalo si ves marcas en los bordes de las colinas al volar.",
   "horizoncache.pixels.value": "%s px",
+  "horizoncache.smooth": "Suavizar los redibujados",
+  "horizoncache.smooth.tooltip": "Promedia las últimas imágenes del terreno lejano. Sin esto, las caras más pequeñas que un píxel cambian entre claro y oscuro cada vez que se vuelve a dibujar. Usa algo más de memoria de vídeo.",
   "horizoncache.hidden": "Omitir caras que miran al otro lado",
   "horizoncache.hidden.tooltip": "No envía las caras del terreno lejano que no puedes ver desde donde estás. Menos vértices y la misma imagen.",
   "horizoncache.plants": "Plantas lejanas hasta",

@@ -12,6 +12,8 @@
   "horizoncache.pixels": "Allowed movement",
   "horizoncache.pixels.tooltip": "Draws distant terrain earlier once moving has shifted it by this many pixels. Lower it if you see marks at the edges of hills while flying.",
   "horizoncache.pixels.value": "%s px",
+  "horizoncache.smooth": "Smooth redraws",
+  "horizoncache.smooth.tooltip": "Averages the last images of distant terrain. Without it, faces smaller than a pixel change between light and dark each time it is drawn again. Uses some more video memory.",
   "horizoncache.hidden": "Skip faces that point away",
   "horizoncache.hidden.tooltip": "Does not send the sides of distant terrain that you cannot see from where you are. Fewer vertices, same image.",
   "horizoncache.plants": "Distant plants up to",

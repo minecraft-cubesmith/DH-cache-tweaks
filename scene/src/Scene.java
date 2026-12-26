@@ -273,6 +273,89 @@ public final class Scene {
         return new double[]{missing / n, extra / n, wrong / n, color / (W * H)};
     }
 
+    /** What the anti-aliasing of a shader pack makes of a frame: 95 % of the last one, within the colours around. */
+    static float[] settle(float[] before, int[] color) {
+        float[] result = new float[W * H * 3];
+        for (int y = 1; y < H - 1; y++) for (int x = 1; x < W - 1; x++) for (int c = 0; c < 3; c++) {
+            int i = y * W + x, shift = 16 - 8 * c;
+            int now = color[i] >> shift & 255, low = now, high = now;
+            if (before == null) { result[3 * i + c] = now; continue; }
+            for (int v = -1; v <= 1; v++) for (int u = -1; u <= 1; u++) {
+                int near = color[i + v * W + u] >> shift & 255;
+                low = Math.min(low, near);
+                high = Math.max(high, near);
+            }
+            result[3 * i + c] = now + 0.95f * (Math.clamp(before[3 * i + c], low, high) - now);
+        }
+        return result;
+    }
+
+    /** Percent of the terrain that changes by more than 30, added over the three colours. */
+    static double changed(float[] a, float[] b, float[] depth) {
+        int n = 0, all = 0;
+        for (int i = 0; i < W * H; i++) {
+            // Closer terrain is not reused, so the anti-aliasing smooths it in every frame.
+            if (depth[i] == 0 || distance(depth[i]) < 330) continue;
+            all++;
+            if (Math.abs(a[3 * i] - b[3 * i]) + Math.abs(a[3 * i + 1] - b[3 * i + 1]) + Math.abs(a[3 * i + 2] - b[3 * i + 2]) > 30) n++;
+        }
+        return 100.0 * n / all;
+    }
+
+    static float[] split(int[] color) {
+        float[] result = new float[W * H * 3];
+        for (int i = 0; i < W * H; i++) for (int c = 0; c < 3; c++) result[3 * i + c] = color[i] >> 16 - 8 * c & 255;
+        return result;
+    }
+
+    /**
+     * How much each redraw changes the picture. If an image is kept for long, the anti-aliasing
+     * settles on it, so two redraws are compared directly.
+     */
+    static void stability(Path out, double speed, String name) throws Exception {
+        HorizonCache.pipelineDeleted();
+        float[] normal = null, last = null, mean = new float[W * H * 3];
+        double usual = 0, jumps = 0, worst = 0;
+        int cycles = 0, frames = 72;
+        int[] shown = null;
+        for (int i = 0; i < frames; i++) {
+            place(i * speed / 60 * 0.8, 118, -i * speed / 60 * 0.6, 8, 20, i, true, 1);
+            Image real = frame(false);
+            long full = drawn;
+            float[] next = settle(normal, real.color);
+            if (i >= frames - 20) usual = Math.max(usual, changed(next, normal, real.depth));
+            normal = next;
+            Image test = frame(true);
+            if (drawn == full) {
+                float[] now = split(test.color);
+                if (i >= frames - 24) {
+                    double change = changed(now, last, real.depth);
+                    jumps += change;
+                    worst = Math.max(worst, change);
+                    cycles++;
+                }
+                last = now;
+                shown = test.color;
+            }
+        }
+        int holes = 0;
+        for (int i = W; i < W * H - W; i++) {
+            int y = i / W;
+            boolean sky = (shown[i] & 255) > 150 && (shown[i] & 255) > (shown[i] >> 16 & 255) + 40;
+            boolean ideally = normal[3 * i + 2] > 60 && normal[3 * i + 2] > normal[3 * i] + 20;
+            if (sky && !ideally) holes++;
+        }
+        System.out.println(name + ": " + holes + " pixels show sky where there is none without the mod");
+        double error = 0;
+        for (int i = 0; i < last.length; i++) error += Math.abs(last[i] - normal[i]);
+        write(out.resolve(name + "_redrawn.png"), shown);
+        int[] ideal = new int[W * H];
+        for (int i = 0; i < W * H; i++) ideal[i] = Math.round(normal[3 * i]) << 16 | Math.round(normal[3 * i + 1]) << 8 | Math.round(normal[3 * i + 2]);
+        write(out.resolve(name + "_without.png"), ideal);
+        System.out.printf("%s: a redraw changes %.2f %% of the reused terrain visibly, at most %.2f %% (%d redraws). Without the mod, a frame changes at most %.2f %%. Average distance from the picture without the mod: %.2f of 255%n",
+            name, jumps / cycles, worst, cycles, usual, error / last.length);
+    }
+
     public static void main(String[] a) throws Exception {
         var backend = new com.mojang.renderpearl.backend.vulkan.VulkanBackend();
         if (!org.lwjgl.sdl.SDLInit.SDL_Init(org.lwjgl.sdl.SDLInit.SDL_INIT_VIDEO)) throw new Error(org.lwjgl.sdl.SDLError.SDL_GetError());
@@ -312,6 +395,8 @@ public final class Scene {
             {"walk and turn", 4.3, 60., 1f}, {"fast turn", 0., 180., 1f}, {"creative flight", 10.9, 0., 1f},
             {"elytra", 30., 0., 1f}, {"upscaled walk", 4.3, 0., 0.67f}};
         System.out.println("percent of the screen: missing terrain, terrain instead of sky, wrong distance | color error 0-255 | vertices drawn");
+        for (Object[] test : new Object[][]{{"stability", 0.}, {"stability walking", 4.3}})
+            if (a.length > 1 && List.of(a).contains((String) test[0])) stability(out, (double) test[1], (String) test[0]);
         for (Object[] move : moves) {
             if (a.length > 1 && !List.of(a).subList(1, a.length).contains((String) move[0])) continue;
             HorizonCache.pipelineDeleted();
