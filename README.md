@@ -5,8 +5,8 @@ A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant
 draws the distant part only when something has changed, and reuses its image otherwise. What it does
 draw needs fewer vertices, because faces that point away from you are not sent.
 
-**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. What is new in 0.6.0 and 0.7.0 has not, and
-no frame rates have been measured. See "What was tested".
+**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. 0.6.0 did as well. What is new in 0.7.0
+and 0.8.0 has not. No frame rates have been compared. See "What was tested".
 
 ## What happens in a frame
 
@@ -29,6 +29,11 @@ With `only_if_needed`, distant terrain is drawn again only if
 - the window or the shader pack has changed.
 
 Without it, or if a pack does not have `sunAngle`, it is drawn again after `seconds`.
+
+The mod Shadow Pause saves the shadows of the terrain in a similar way, and the sun makes both draw again.
+With `take_turns`, distant terrain waits for the next frame if the shadows have just been drawn. It never
+waits twice in a row. A movement may then shift something by 15 pixels instead of 10. Missing
+terrain, a zoom and a first image do not wait. The average stays the same; the slowest frames get shorter.
 
 ## No flicker between redraws
 
@@ -86,6 +91,7 @@ file apply within a second.
 | `seconds` | `0.10` | Shortest time between two redraws without a movement, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
 | `pixels` | `10` | Draw again after this much movement on the screen, 1 to 24. 3, the default up to 0.5.0, becomes 10 |
 | `steady` | `true` | Always draw the image with the same pixels, see above |
+| `take_turns` | `true` | Wait one frame if Shadow Pause has just drawn the shadows again |
 | `skip_hidden_faces` | `true` | Do not send faces that point away from you |
 | `skip_covered` | `true` | Do not send terrain and water where the shader pack shows only chunks |
 | `plants_blocks` | `0` | Distant plants up to this distance, 64 to 1024. 0 is no limit |
@@ -109,7 +115,8 @@ file apply within a second.
 The last one writes random sections in the vertex format of Distant Horizons and checks from
 24 000 positions that no visible face is missing.
 
-The three mixins of 0.7.0 were applied to the classes of Iris 1.12.4 together with its own mixins. Those of
+`take_turns` ran in this scene with a stand-in for Shadow Pause: a redraw that met new shadows came one frame
+later, all others stayed. The three mixins of 0.7.0, which 0.8.0 has not changed, were applied to the classes of Iris 1.12.4 together with its own mixins. Those of
 earlier versions were applied with Mixin 0.8.7 and MixinExtras 0.5.0 to the drawing and
 upload code of Iris 1.12.4, with stand-ins for the rest of Iris. The right index ranges
 arrived at the render pass.

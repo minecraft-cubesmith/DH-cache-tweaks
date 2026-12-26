@@ -46,8 +46,13 @@ public final class Schedule {
      * @param needed   whether the light is looked at after the interval, instead of drawing again
      * @param pixels   how far something may move
      * @param start    how far away the closest terrain in the image is, in blocks
+     * @param busy     whether this frame already has other work, so that another image should wait for the next one
      */
-    public record Limits(long interval, boolean needed, int pixels, double start) {
+    public record Limits(long interval, boolean needed, int pixels, double start, boolean busy) {
+        /** A frame that waits may show something at most half as far again from its place. */
+        double farthest() {
+            return busy ? 1.5 * pixels : pixels;
+        }
     }
 
     private final View saved = new View();
@@ -89,7 +94,7 @@ public final class Schedule {
         double dy = now.y - saved.y;
         double dz = now.z - saved.z;
         double moved = Math.sqrt(dx * dx + dy * dy + dz * dz) * now.zoomY * now.usedHeight() / 2 / limits.start;
-        if (!(moved <= limits.pixels)) {
+        if (!(moved <= limits.farthest())) {
             cause = Cause.MOVED;
             return false;
         }
@@ -115,10 +120,10 @@ public final class Schedule {
 
     /**
      * Whether the image is old enough for another one without a movement. This also keeps it for two
-     * frames if a single frame already takes longer than the interval.
+     * frames if a single frame already takes longer than the interval, and for one more in a busy frame.
      */
     private boolean mayChange(long time, Limits limits) {
-        return time - birth >= limits.interval && age >= 2;
+        return !limits.busy && time - birth >= limits.interval && age >= 2;
     }
 
     /**

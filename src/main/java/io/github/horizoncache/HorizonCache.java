@@ -65,6 +65,9 @@ public final class HorizonCache {
     /** Within this distance, the shader pack throws away the terrain, because chunks are there. 0 is unknown. */
     private static float coveredRadius;
     private static float coveredHeight;
+    private static final Shadows SHADOWS = new Shadows();
+    /** Whether the shadows were drawn again in this frame, which takes long too. */
+    private static boolean shadowsAreNew;
     private static boolean broken;
     private static boolean timerBroken;
     private static int kind;
@@ -83,6 +86,7 @@ public final class HorizonCache {
         if (pass == EDhApiTerrainRenderPass.OPAQUE) {
             SETTINGS.refresh(clock.getAsLong());
             findCovered();
+            shadowsAreNew = SHADOWS.areNew();
             begin(pipeline, target, terrain, original);
             original.draw(pass, remaining(terrain));
         } else if (pass == EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO) {
@@ -246,7 +250,7 @@ public final class HorizonCache {
         double height = Minecraft.getInstance().level.getHeight();
         long time = clock.getAsLong();
         Schedule.Limits limits = new Schedule.Limits(SETTINGS.interval * 10_000_000L, SETTINGS.needed, SETTINGS.pixels,
-            start);
+            start, shadowsAreNew && SETTINGS.takeTurns);
         boolean reuse = SCHEDULE.canReuse(pipeline, NOW, LIGHT, time, limits);
 
         List<Object> distant = new ArrayList<>();

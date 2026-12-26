@@ -28,6 +28,7 @@ public final class Settings {
     public int pixels = 10;
     public boolean steady = true;
     public boolean needed = true;
+    public boolean takeTurns = true;
     public boolean skipHidden = true;
     public boolean skipCovered = true;
     /** In blocks. 0 is without a limit. */
@@ -91,6 +92,10 @@ public final class Settings {
                 # redraw hits other faces, and distant trees and hills flicker.
                 steady=%s
 
+                # Waits one frame if the mod Shadow Pause has just drawn the shadows again, so that
+                # one frame does not have to do both.
+                take_turns=%s
+
                 # Does not send faces of distant terrain that point away from you. Does not change
                 # the image. Works with enabled=false too.
                 skip_hidden_faces=%s
@@ -110,7 +115,8 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, skipHidden, skipCovered, plants, measure, show));
+                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, takeTurns, skipHidden,
+                    skipCovered, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
             System.out.println("[Horizon Cache] Cannot write " + file + ": " + exception);
@@ -128,6 +134,7 @@ public final class Settings {
         int newPlants = number(values, "plants_blocks", plants, 0, 1024);
         steady = flag(values, "steady", steady);
         needed = flag(values, "only_if_needed", needed);
+        takeTurns = flag(values, "take_turns", takeTurns);
         skipHidden = flag(values, "skip_hidden_faces", skipHidden);
         skipCovered = flag(values, "skip_covered", skipCovered);
         enabled = flag(values, "enabled", enabled);

@@ -1,1 +1,1 @@
-package net.fabricmc.loader.api; public interface FabricLoader { static FabricLoader getInstance() { return null; } java.nio.file.Path getConfigDir(); }
+package net.fabricmc.loader.api; public interface FabricLoader { static FabricLoader getInstance() { return null; } java.nio.file.Path getConfigDir(); default boolean isModLoaded(String id) { return Boolean.getBoolean("mod." + id); } }

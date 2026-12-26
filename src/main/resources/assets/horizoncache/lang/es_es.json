@@ -18,6 +18,8 @@
   "horizoncache.steady.tooltip": "Dibuja el terreno lejano siempre desde la misma posición. Sin esto, el antialiasing del shader mueve un poco la imagen en cada redibujado, y las caras lejanas cambian entre claro y oscuro. No cuesta nada, pero los bordes lejanos se ven algo más dentados.",
   "horizoncache.hidden": "Omitir caras que miran al otro lado",
   "horizoncache.hidden.tooltip": "No envía las caras del terreno lejano que no puedes ver desde donde estás. Menos vértices y la misma imagen.",
+  "horizoncache.turns": "Turnarse con las sombras",
+  "horizoncache.turns.tooltip": "Si Shadow Pause acaba de redibujar las sombras, el terreno lejano espera al fotograma siguiente. Así los fotogramas más lentos duran menos. Sin Shadow Pause no hace nada.",
   "horizoncache.covered": "Omitir lo que tapan los chunks",
   "horizoncache.covered.tooltip": "No envía el terreno ni el agua de Distant Horizons donde el shader solo muestra chunks. Menos vértices y la misma imagen. Solo actúa con un shader creado por vanilla-plus-dh-patcher.",
   "horizoncache.plants": "Plantas lejanas hasta",

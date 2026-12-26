@@ -19,7 +19,8 @@ public final class ScheduleTest {
     private static final long START = Long.MAX_VALUE - 1000;
     private static final long TENTH = 100_000_000L;
     private static final Light LIGHT = light(0.2, 0);
-    private static final Schedule.Limits LIMITS = new Schedule.Limits(TENTH, true, 3, 256);
+    private static final Schedule.Limits LIMITS = new Schedule.Limits(TENTH, true, 3, 256, false);
+    private static final Schedule.Limits BUSY = new Schedule.Limits(TENTH, true, 3, 256, true);
     private static int checks;
 
     private static void check(boolean value, String name) {
@@ -98,6 +99,39 @@ public final class ScheduleTest {
             && !schedule.keepsCamera(), "after a movement, the camera of now is used");
     }
 
+    /** A frame that has drawn the shadows again. */
+    private static void checkTurns() {
+        Light other = light(0.21, 0);
+        long time = START + 2 * TENTH;
+        Schedule schedule = used();
+        check(schedule.canReuse(OWNER, view(100, 0), other, time, BUSY), "other light waits");
+        check(!schedule.canReuse(OWNER, view(100, 0), other, time, LIMITS), "for one frame");
+        check(used().isComplete(0, true, time, BUSY) && !used().isComplete(0, true, time, LIMITS), "so does other terrain");
+        check(!used().isComplete(0.75, false, time, BUSY), "but nothing that is missing");
+        check(!used().canReuse(OWNER, view(100, 90, -7, 10, 0, 60, 0, 1), LIGHT, time, BUSY), "or a zoom");
+        check(!new Schedule().canReuse(OWNER, view(100, 0), LIGHT, time, BUSY), "or a first image");
+        boolean waited = false;
+        for (double x = 100; x < 110; x += 0.01) {
+            boolean busy = used().canReuse(OWNER, view(x, 0), LIGHT, time, BUSY);
+            boolean usual = used().canReuse(OWNER, view(x, 0), LIGHT, time, LIMITS);
+            check(busy || !usual, "never sooner than usual");
+            waited |= busy && !usual;
+        }
+        check(waited && !used().canReuse(OWNER, view(110, 0), LIGHT, time, BUSY), "a movement waits, but not a far one");
+
+        Shadows shadows = new Shadows();
+        check(!shadows.changesTo(false) && !shadows.changesTo(false), "never waits for shadows of every frame");
+        check(!shadows.changesTo(true) && !shadows.changesTo(true), "nor for old ones");
+        check(shadows.changesTo(false) && !shadows.changesTo(false), "waits once if they are new");
+        boolean before = false;
+        java.util.Random random = new java.util.Random(5);
+        for (int i = 0; i < 10_000; i++) {
+            boolean now = shadows.changesTo(random.nextBoolean());
+            check(!(before && now), "never twice in a row");
+            before = now;
+        }
+    }
+
     private static void checkMissing() {
         View first = view(100, 0);
         check(drawn(first).isComplete(0.6, false, START + TENTH, LIMITS), "a new image is kept");
@@ -143,7 +177,7 @@ public final class ScheduleTest {
         Schedule schedule = drawn(view(100, 0));
         int frames = 1;
         while (schedule.canReuse(OWNER, view(100, 0), LIGHT, START + frames * 1_000_000_000L / rate,
-            new Schedule.Limits(hundredths * 10_000_000L, false, 3, 256))) {
+            new Schedule.Limits(hundredths * 10_000_000L, false, 3, 256, false))) {
             schedule.reused();
             frames++;
         }
@@ -286,6 +320,7 @@ public final class ScheduleTest {
         checkReasons();
         checkLight();
         checkMissing();
+        checkTurns();
         checkMatrices();
         checkCoverage();
         checkSettings();
