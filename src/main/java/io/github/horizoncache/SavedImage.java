@@ -31,44 +31,24 @@ import java.util.List;
 import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
 
-/** Copies of what the shader pack wrote for distant terrain. They never leave the graphics card. */
+/** What the shader pack draws for distant terrain, in textures of the mod. They never leave the graphics card. */
 public final class SavedImage {
     /** More textures than any known pack fills for this terrain. */
     public static final int MOST_COLORS = 4;
     private static final int UNIFORM_SIZE = 2 * 64 + 16;
 
-    /** In so many redraws, every pixel is renewed at least once. */
-    static final int ROUNDS = 32;
-
     /** What is reused: the depth, then the colours. */
     private final Copies saved = new Copies("saved");
-    /** Depth and first colour of what was just drawn. */
-    private final Copies fresh = new Copies("fresh");
     private final ByteBuffer uniforms = ByteBuffer.allocateDirect(UNIFORM_SIZE).order(ByteOrder.nativeOrder());
     private Program reuse;
-    private Program keep;
-    private int round;
 
-    /** Saves the depth and the colours as they are. */
-    public void save(GpuTextureView depth, List<GpuTextureView> colors) {
-        saved.fill(withDepth(depth, colors));
+    /** Where the colours of the terrain are drawn that is kept. */
+    public List<GpuTextureView> colors() {
+        return saved.views.subList(1, saved.views.size());
     }
 
-    /** Whether there is an image that fits these textures. */
-    public boolean fits(GpuTextureView depth, List<GpuTextureView> colors) {
-        return saved.fits(withDepth(depth, colors));
-    }
-
-    /** Puts back what the last image already shows of the terrain that was just drawn. */
-    public void keep(GpuTextureView depth, List<GpuTextureView> colors, Matrix4f toSaved, Matrix4f toNow, View now) {
-        fresh.fill(List.of(depth, colors.getFirst()));
-        round = (round + 1) % ROUNDS;
-        fill(toSaved, toNow, now, round, ROUNDS);
-        keep.run(depth, colors, uniforms, now, (pass, sampler) -> {
-            pass.setUniform("FreshDepth", fresh.views.get(0), sampler);
-            pass.setUniform("FreshColor0", fresh.views.get(1), sampler);
-            bindSaved(pass, sampler);
-        });
+    public GpuTextureView depth() {
+        return saved.views.getFirst();
     }
 
     private void fill(Matrix4f toSaved, Matrix4f toNow, View now, float third, float fourth) {
@@ -103,19 +83,6 @@ public final class SavedImage {
             this.name = name;
         }
 
-        void fill(List<GpuTextureView> sources) {
-            prepare(formats(sources), sources.getFirst().getWidth(0), sources.getFirst().getHeight(0));
-            for (int i = 0; i < textures.size(); i++) {
-                GpuTexture copy = textures.get(i);
-                RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(sources.get(i).texture(), copy, 0, 0, 0,
-                    0, 0, copy.getWidth(0), copy.getHeight(0));
-            }
-        }
-
-        boolean fits(List<GpuTextureView> sources) {
-            return fits(formats(sources), sources.getFirst().getWidth(0), sources.getFirst().getHeight(0));
-        }
-
         private boolean fits(List<GpuFormat> formats, int width, int height) {
             if (formats.size() != textures.size()) {
                 return false;
@@ -136,7 +103,7 @@ public final class SavedImage {
             release();
             for (GpuFormat format : formats) {
                 GpuTexture texture = RenderSystem.getDevice().createTexture("Horizon Cache / " + name,
-                    GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                    GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
                     format, width, height, 1, 1);
                 textures.add(texture);
                 views.add(RenderSystem.getDevice().createTextureView(texture));
@@ -159,16 +126,14 @@ public final class SavedImage {
         return formats;
     }
 
-    /**
-     * Prepares everything that can fail, so that a problem shows up before terrain is left out.
-     */
-    public void prepare(GpuTextureView depth, List<GpuTextureView> colors, boolean keeps) {
+    /** Prepares everything that can fail, and empties the image. */
+    public void prepare(GpuTextureView depth, List<GpuTextureView> colors) {
         List<GpuFormat> formats = formats(colors);
         GpuFormat depthFormat = depth.texture().getFormat();
         reuse = program(reuse, "reuse", "Reuse", formats, depthFormat);
-        if (keeps) {
-            keep = program(keep, "keep", "Keep", formats, depthFormat);
-        }
+        saved.prepare(formats(withDepth(depth, colors)), depth.getWidth(0), depth.getHeight(0));
+        // Where the depth is empty, the colours are not used.
+        RenderSystem.getDevice().createCommandEncoder().clearDepthTexture(depth().texture(), 0);
     }
 
     private static Program program(Program old, String name, String block, List<GpuFormat> formats, GpuFormat depth) {
@@ -198,14 +163,9 @@ public final class SavedImage {
 
     static CompiledRenderPipeline compile(PipelineBuilder builder, RenderPassLayout layout, String shader, String block,
                                           int colors) {
-        boolean keeps = shader.equals("keep");
         BindGroupLayout.Builder group = BindGroupLayout.builder()
             .withUniform(block, UniformType.UNIFORM_BUFFER)
             .withUniform("SavedDepth", UniformType.COMBINED_IMAGE_SAMPLER);
-        if (keeps) {
-            group.withUniform("FreshDepth", UniformType.COMBINED_IMAGE_SAMPLER);
-            group.withUniform("FreshColor0", UniformType.COMBINED_IMAGE_SAMPLER);
-        }
         for (int i = 0; i < colors; i++) {
             group.withUniform("SavedColor" + i, UniformType.COMBINED_IMAGE_SAMPLER);
         }
@@ -218,7 +178,7 @@ public final class SavedImage {
             .withBindGroupLayout(group.build())
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
             .withCull(false)
-            .withDepthStencilState(new DepthStencilState(keeps ? CompareOp.ALWAYS_PASS : CompareOp.GREATER_THAN, true));
+            .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true));
         for (int i = 0; i < colors; i++) {
             description.withColorTargetState(i, ColorTargetState.DEFAULT);
         }
@@ -263,7 +223,6 @@ public final class SavedImage {
 
     public void release() {
         saved.release();
-        fresh.release();
     }
 
     /** Reads the shaders of the mod. */

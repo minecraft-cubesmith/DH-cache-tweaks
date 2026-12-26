@@ -25,9 +25,9 @@ public final class Settings {
     public int start = 256;
     /** Hundredths of a second. */
     public int interval = 10;
-    public int pixels = 3;
+    public int pixels = 10;
     public boolean steady = true;
-    public boolean keep = true;
+    public boolean needed = true;
     public boolean skipHidden = true;
     /** In blocks. 0 is without a limit. */
     public int plants = 0;
@@ -74,20 +74,21 @@ public final class Settings {
                 # the normal render distance never is.
                 start_blocks=%d
 
-                # The saved terrain is drawn again after this many seconds, up to 1. 0 means every
-                # frame. An image is always used for at least three frames.
+                # Draws the terrain again only if the light or the terrain has changed, or if you have
+                # moved. Without this, it is drawn again after the time below.
+                only_if_needed=%s
+
+                # The saved terrain is not drawn again before this many seconds, up to 1, unless you
+                # move. 0 means every frame. An image is always used for at least three frames.
                 seconds=%s
 
                 # It is drawn again earlier if moving has shifted something by this many pixels.
                 pixels=%d
 
-                # Draws the terrain without the small offset that shader packs give each frame. Without
-                # this, every redraw hits other faces, and distant trees and hills flicker.
+                # Draws the terrain without the small offset that shader packs give each frame, and
+                # in the same direction again if only the light has changed. Without this, every
+                # redraw hits other faces, and distant trees and hills flicker.
                 steady=%s
-
-                # When you move, a redraw keeps the pixels that the last image already has of the same
-                # terrain. Without this, distant faces flicker while you move. Needs steady=true.
-                keep=%s
 
                 # Does not send faces of distant terrain that point away from you. Does not change
                 # the image. Works with enabled=false too.
@@ -103,7 +104,7 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, seconds(interval), pixels, steady, keep, skipHidden, plants, measure, show));
+                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, skipHidden, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
             System.out.println("[Horizon Cache] Cannot write " + file + ": " + exception);
@@ -117,10 +118,10 @@ public final class Settings {
         }
         int newStart = number(values, "start_blocks", start, 128, 1024);
         int newInterval = interval(values);
-        int newPixels = number(values, "pixels", pixels, 1, 10);
+        int newPixels = number(values, "pixels", pixels, 1, 24);
         int newPlants = number(values, "plants_blocks", plants, 0, 1024);
         steady = flag(values, "steady", steady);
-        keep = flag(values, "keep", keep);
+        needed = flag(values, "only_if_needed", needed);
         skipHidden = flag(values, "skip_hidden_faces", skipHidden);
         enabled = flag(values, "enabled", enabled);
         measure = flag(values, "measure", measure);
@@ -129,7 +130,9 @@ public final class Settings {
         start = newStart / 64 * 64;
         plants = newPlants / 64 * 64;
         interval = newInterval;
-        pixels = newPixels;
+        // Up to version 0.5.0, 3 was the default. It drew again more often than anyone can see.
+        boolean old = !values.containsKey("only_if_needed") && newPixels == 3;
+        pixels = old ? 10 : newPixels;
     }
 
     private int interval(Properties values) {

@@ -2,6 +2,7 @@ package io.github.horizoncache.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainRenderPass;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.util.IDhApiReadOnlyList;
@@ -10,6 +11,8 @@ import net.irisshaders.iris.compat.dh.DHCompatInternal;
 import net.irisshaders.iris.compat.dh.IrisDhProgram;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shadows.ShadowRenderingState;
+import net.minecraft.client.Camera;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -35,6 +38,12 @@ public abstract class DHCompatInternalMixin {
         }
         HorizonCache.draw(pipeline, terrain.getFramebuffer(), pass, buffers,
             (kind, sections) -> original.call(params, kind, sections));
+    }
+
+    @WrapOperation(method = "renderTerrain", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/Camera;position()Lnet/minecraft/world/phys/Vec3;"))
+    private Vec3 horizoncache$position(Camera camera, Operation<Vec3> original) {
+        return HorizonCache.position(original.call(camera));
     }
 
     @Inject(method = "close", at = @At("HEAD"))

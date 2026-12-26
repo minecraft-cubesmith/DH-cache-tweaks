@@ -13,6 +13,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.LongSupplier;
 import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.compat.dh.DHCompat;
@@ -42,16 +43,23 @@ public final class HorizonCache {
     /** Blocks along the side of a section with the finest detail. */
     private static final int SECTION = 64;
 
+    /** Tests replace this one, because they need longer for a frame than a graphics card. */
+    static LongSupplier clock = System::nanoTime;
     private static final Schedule SCHEDULE = new Schedule();
     private static final SavedImage IMAGE = new SavedImage();
     private static final GpuTimer TIMER = new GpuTimer();
-    private static final AntiAliasing OFFSET = new AntiAliasing();
+    private static final FixedCamera CAMERA = new FixedCamera();
     private static final View NOW = new View();
-    /** What the image shows, with the number of vertices that each section had. */
+    private static final Light LIGHT = new Light();
+    /** What the image shows, with a number that is another one if the section gets new vertices. */
     private static final Map<Object, Integer> SAVED = new IdentityHashMap<>();
     /** What does not have to be drawn in this frame. */
     private static final Map<Object, Boolean> SKIPPED = new IdentityHashMap<>();
 
+    /** Whether terrain is drawn into the textures of the mod. */
+    private static boolean recording;
+    /** From where the terrain is drawn, or null for the camera of this frame. */
+    private static Vec3 position;
     private static boolean broken;
     private static boolean timerBroken;
     private static int kind;
@@ -59,7 +67,7 @@ public final class HorizonCache {
     private static long vertices;
     private static long drawnVertices;
     private static final int[] CAUSES = new int[Schedule.Cause.values().length];
-    private static long lastReport = System.nanoTime();
+    private static long lastReport = clock.getAsLong();
 
     private HorizonCache() {
     }
@@ -82,7 +90,7 @@ public final class HorizonCache {
 
     private static void begin(IrisRenderingPipeline pipeline, RenderFramebuffer target, IDhApiReadOnlyList<?> terrain,
                               Original original) {
-        long time = System.nanoTime();
+        long time = clock.getAsLong();
         SETTINGS.refresh(time);
         report(time);
         SKIPPED.clear();
@@ -105,28 +113,78 @@ public final class HorizonCache {
         // Nothing of Iris is caught here. Its errors should look like they do without this mod.
         Selection selection = new Selection(distant);
         FrameUniforms uniforms = pipeline.getFrameUniforms();
-        if (steady(uniforms)) {
-            OFFSET.pause(uniforms);
+        boolean again = steady(uniforms) && FixedCamera.canMove(uniforms) && SCHEDULE.keepsCamera();
+        SCHEDULE.invalidate();
+        if (!again) {
+            CAMERA.remember(uniforms);
         }
+        recording = true;
+        position = again ? new Vec3(SCHEDULE.saved().x, SCHEDULE.saved().y, SCHEDULE.saved().z) : null;
         try {
+            CAMERA.begin(uniforms, steady(uniforms), again);
             original.draw(EDhApiTerrainRenderPass.OPAQUE, selection);
             original.draw(EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO, closeEnough(selection));
         } finally {
-            OFFSET.resume();
-        }
-        for (Object section : distant) {
-            SKIPPED.put(section, true);
+            recording = false;
+            position = null;
+            CAMERA.end();
         }
         try {
-            if (SETTINGS.steady && SETTINGS.keep && SCHEDULE.follows(NOW)
-                && IMAGE.fits(target.getDepthView(), target.getColorViews())) {
-                IMAGE.keep(target.getDepthView(), target.getColorViews(), SCHEDULE.toSaved(NOW), SCHEDULE.toNow(NOW), NOW);
+            if (again) {
+                SCHEDULE.drawnAgain(pipeline, LIGHT, time);
+            } else {
+                SCHEDULE.drawn(pipeline, NOW, LIGHT, time);
             }
-            IMAGE.save(target.getDepthView(), target.getColorViews());
-            SCHEDULE.drawn(pipeline, NOW, time);
+            show(target);
+            double height = Minecraft.getInstance().level.getHeight();
+            for (Object section : distant) {
+                if (!again || covers((IDhApiTerrainBufferContainer) section, height, SETTINGS.pixels)) {
+                    SKIPPED.put(section, true);
+                }
+            }
         } catch (RuntimeException exception) {
             fail(exception);
         }
+    }
+
+    /** Where the terrain is drawn, in place of the textures of the shader pack. */
+    public static List<GpuTextureView> colors(List<GpuTextureView> original) {
+        return recording ? IMAGE.colors() : original;
+    }
+
+    public static GpuTextureView depth(GpuTextureView original) {
+        return recording ? IMAGE.depth() : original;
+    }
+
+    /** The place that Iris subtracts from the places of the sections. */
+    public static Vec3 position(Vec3 original) {
+        return position == null ? original : position;
+    }
+
+    /** Puts the image where it belongs in this frame. */
+    private static void show(RenderFramebuffer target) {
+        boolean previous = ImmediateState.temporarilyIgnorePass;
+        ImmediateState.temporarilyIgnorePass = true;
+        try {
+            IMAGE.draw(target.getDepthView(), target.getColorViews(), SCHEDULE.toSaved(NOW), SCHEDULE.toNow(NOW), NOW,
+                SETTINGS.pixels, SETTINGS.show);
+        } finally {
+            ImmediateState.temporarilyIgnorePass = previous;
+        }
+    }
+
+    /**
+     * Whether the image shows all of a section that is on the screen.
+     *
+     * @param pixels how much may be missing at the border
+     */
+    private static boolean covers(IDhApiTerrainBufferContainer section, double height, int pixels) {
+        DhApiVec3i corner = section.getMinCornerBlockPos();
+        double x = corner.x - NOW.x;
+        double y = corner.y - NOW.y;
+        double z = corner.z - NOW.z;
+        double size = size(section);
+        return SCHEDULE.covers(NOW, x, y, z, x + size, y + height, z + size, pixels);
     }
 
     /**
@@ -145,13 +203,16 @@ public final class HorizonCache {
         look(pipeline, depth);
         // Closer terrain is cut off pixel by pixel where chunks begin, and that border moves.
         double start = Math.max(SETTINGS.start, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
-        int height = Minecraft.getInstance().level.getHeight();
-        boolean reuse = SCHEDULE.canReuse(pipeline, NOW, System.nanoTime(),
-            SETTINGS.interval * 10_000_000L, SETTINGS.pixels, start);
+        double height = Minecraft.getInstance().level.getHeight();
+        long time = clock.getAsLong();
+        Schedule.Limits limits = new Schedule.Limits(SETTINGS.interval * 10_000_000L, SETTINGS.needed, SETTINGS.pixels,
+            start);
+        boolean reuse = SCHEDULE.canReuse(pipeline, NOW, LIGHT, time, limits);
 
         List<Object> distant = new ArrayList<>();
         long distantVertices = 0;
         long missingVertices = 0;
+        boolean changed = false;
         for (int i = 0; i < terrain.size(); i++) {
             IDhApiTerrainBufferContainer section = (IDhApiTerrainBufferContainer) terrain.get(i);
             int count = count(section);
@@ -160,7 +221,6 @@ public final class HorizonCache {
             }
             DhApiVec3i corner = section.getMinCornerBlockPos();
             double x = corner.x - NOW.x;
-            double y = corner.y - NOW.y;
             double z = corner.z - NOW.z;
             double size = size(section);
             boolean far = Math.hypot(outside(x, size), outside(z, size)) >= start;
@@ -170,39 +230,31 @@ public final class HorizonCache {
             }
             if (reuse) {
                 Integer before = SAVED.get(section);
-                if (before != null && before == count
-                    && SCHEDULE.covers(NOW, x, y, z, x + size, y + height, z + size, SETTINGS.pixels)) {
+                boolean same = before != null && before == state(section);
+                if (same && covers(section, height, SETTINGS.pixels)) {
                     SKIPPED.put(section, true);
-                } else if (far) {
-                    missingVertices += count;
+                } else {
+                    // Something that was outside of the image is not new, only something inside of it.
+                    changed |= !same && (far || before != null) && covers(section, height, 0);
+                    missingVertices += far ? count : 0;
                 }
             }
         }
-        if (reuse && missingVertices > distantVertices * Schedule.MOST_MISSING) {
-            SCHEDULE.tooMuchMissing();
-            reuse = false;
-        }
-        if (reuse) {
-            boolean previous = ImmediateState.temporarilyIgnorePass;
-            ImmediateState.temporarilyIgnorePass = true;
-            try {
-                IMAGE.draw(depth, colors, SCHEDULE.toSaved(NOW), SCHEDULE.toNow(NOW), NOW, SETTINGS.pixels, SETTINGS.show);
-            } finally {
-                ImmediateState.temporarilyIgnorePass = previous;
-            }
+        if (reuse && SCHEDULE.isComplete(missingVertices / Math.max(1.0, distantVertices), changed, time, limits)) {
+            show(target);
             SCHEDULE.reused();
             kind = REUSED;
             return List.of();
         }
         SKIPPED.clear();
         SAVED.clear();
-        SCHEDULE.invalidate();
         if (distant.isEmpty()) {
+            SCHEDULE.invalidate();
             return distant;
         }
-        IMAGE.prepare(depth, colors, SETTINGS.steady && SETTINGS.keep);
+        IMAGE.prepare(depth, colors);
         for (Object section : distant) {
-            SAVED.put(section, count((IDhApiTerrainBufferContainer) section));
+            SAVED.put(section, state((IDhApiTerrainBufferContainer) section));
         }
         CAUSES[SCHEDULE.cause().ordinal()]++;
         kind = REDRAWN;
@@ -253,9 +305,24 @@ public final class HorizonCache {
         return count;
     }
 
+    /** Another number if one of the buffers of a section was filled again. */
+    private static int state(IDhApiTerrainBufferContainer section) {
+        return 31 * state(section.getVboOpaqueWrappers()) + state(section.getVboWithoutSsaoWrappers());
+    }
+
+    private static int state(IDhApiVertexBufferWrapper[] buffers) {
+        int state = buffers.length;
+        for (IDhApiVertexBufferWrapper buffer : buffers) {
+            state = 31 * state + ((IrisDhVertexBuffer) buffer).getVertexCount();
+            state = 31 * state + (buffer instanceof Uploads uploads ? uploads.horizoncache$upload() : 0);
+        }
+        return state;
+    }
+
     /** Collects what Iris and the shader pack use to place terrain on the screen. */
     private static void look(IrisRenderingPipeline pipeline, GpuTextureView depth) {
         FrameUniforms uniforms = pipeline.getFrameUniforms();
+        LIGHT.read(uniforms.data(), name -> FixedCamera.place(uniforms, name));
         boolean moves = Iris.getCurrentPack()
             .flatMap(pack -> {
                 var options = pack.getShaderPackOptions().getOptionValues();
@@ -277,7 +344,7 @@ public final class HorizonCache {
     }
 
     private static boolean steady(FrameUniforms uniforms) {
-        return SETTINGS.steady && AntiAliasing.exists(uniforms);
+        return SETTINGS.steady && FixedCamera.hasOffset(uniforms);
     }
 
     /** A number of a vector that the shader pack defines, for this frame. */

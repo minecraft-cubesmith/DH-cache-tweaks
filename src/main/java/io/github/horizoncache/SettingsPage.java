@@ -24,12 +24,12 @@ public final class SettingsPage implements ConfigEntryPoint {
                 .addOption(flag(builder, "enabled", true, value -> settings.enabled = value, () -> settings.enabled))
                 .addOption(number(builder, "start", 256, 128, 1024, 64, value -> settings.start = value,
                     () -> settings.start))
+                .addOption(flag(builder, "needed", true, value -> settings.needed = value, () -> settings.needed))
                 .addOption(number(builder, "interval", 10, 0, Settings.LONGEST, Settings.STEP,
                     value -> settings.interval = value, () -> settings.interval))
-                .addOption(number(builder, "pixels", 3, 1, 10, 1, value -> settings.pixels = value,
+                .addOption(number(builder, "pixels", 10, 1, 24, 1, value -> settings.pixels = value,
                     () -> settings.pixels))
-                .addOption(flag(builder, "steady", true, value -> settings.steady = value, () -> settings.steady))
-                .addOption(flag(builder, "keep", true, value -> settings.keep = value, () -> settings.keep)))
+                .addOption(flag(builder, "steady", true, value -> settings.steady = value, () -> settings.steady)))
             .addOptionGroup(builder.createOptionGroup()
                 .addOption(flag(builder, "hidden", true, value -> settings.skipHidden = value,
                     () -> settings.skipHidden))

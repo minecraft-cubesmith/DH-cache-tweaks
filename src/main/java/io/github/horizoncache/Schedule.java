@@ -15,6 +15,10 @@ public final class Schedule {
         NEW,
         /** The image was used for as long as the settings allow. */
         AGE,
+        /** The sun, the weather or something else that changes the light. */
+        LIGHT,
+        /** Distant Horizons has other terrain for a place that the image shows. */
+        CHANGED,
         /** The camera has moved so far that hills hide other things now. */
         MOVED,
         /** The field of view has changed. */
@@ -24,7 +28,27 @@ public final class Schedule {
     }
 
     /** With more than this share of new terrain, saving the rest is not worth it. */
-    static final double MOST_MISSING = 0.35;
+    static final double MOST_MISSING = 0.7;
+    /** The same for an image that is not new any more. New ones look a little different, so they should be rare. */
+    static final double MOST_MISSING_LATER = 0.35;
+    static final long LATER = 500_000_000L;
+    /** The same if the camera does not move any more. What is missing is drawn in every frame. */
+    static final double MOST_MISSING_STILL = 0.1;
+    /** Nanoseconds without movement after which the camera counts as standing still. */
+    static final long STILL = 100_000_000L;
+    /** Shader packs may calculate their light with a delay, so an image never becomes older. */
+    static final long OLDEST = 10_000_000_000L;
+
+    /**
+     * How long the image is good enough.
+     *
+     * @param interval in nanoseconds
+     * @param needed   whether the light is looked at after the interval, instead of drawing again
+     * @param pixels   how far something may move
+     * @param start    how far away the closest terrain in the image is, in blocks
+     */
+    public record Limits(long interval, boolean needed, int pixels, double start) {
+    }
 
     private final View saved = new View();
     private final Vector4d point = new Vector4d();
@@ -35,27 +59,26 @@ public final class Schedule {
     private long birth;
     /** How many frames have reused it. */
     private int age;
-    /** How many images in a row were drawn from the same place. */
-    private int still;
+    /** What the last frame saw, and since when the camera has been there. */
+    private final View last = new View();
+    private long stillSince;
+    /** The light in the image. */
+    private final Light light = new Light();
     private Cause cause = Cause.NEW;
 
     /**
-     * Looks at everything except for the terrain itself.
+     * Looks at everything except for the terrain itself. Has to be called once per frame.
      *
-     * @param time   the current time in nanoseconds
-     * @param oldest how old the image may become, in nanoseconds
+     * @param time the current time in nanoseconds
      */
-    public boolean canReuse(Object owner, View now, long time, long oldest, int pixels, double start) {
+    public boolean canReuse(Object owner, View now, Light light, long time, Limits limits) {
+        if (now.x != last.x || now.y != last.y || now.z != last.z || !now.screen.equals(last.screen)) {
+            stillSince = time;
+        }
+        last.copyFrom(now);
         if (!usable || owner != this.owner || now.width != saved.width || now.height != saved.height
             || now.shareX != saved.shareX || now.shareY != saved.shareY) {
             cause = Cause.NEW;
-            return false;
-        }
-        // The anti-aliasing of shader packs moves the image in a pattern of 8 frames. An even number of
-        // frames would only ever show some of its places, so an odd one is waited for. This also keeps
-        // the image for two frames if a single frame already takes longer than the interval.
-        if (time - birth >= oldest && age >= 2 && age % 2 == 0) {
-            cause = Cause.AGE;
             return false;
         }
         if (Math.abs(now.zoomX / saved.zoomX - 1) > 0.01 || Math.abs(now.zoomY / saved.zoomY - 1) > 0.01) {
@@ -65,37 +88,84 @@ public final class Schedule {
         double dx = now.x - saved.x;
         double dy = now.y - saved.y;
         double dz = now.z - saved.z;
-        double moved = Math.sqrt(dx * dx + dy * dy + dz * dz) * now.zoomY * now.usedHeight() / 2 / start;
-        if (!(moved <= pixels)) {
+        double moved = Math.sqrt(dx * dx + dy * dy + dz * dz) * now.zoomY * now.usedHeight() / 2 / limits.start;
+        if (!(moved <= limits.pixels)) {
             cause = Cause.MOVED;
+            return false;
+        }
+        if (!mayChange(time, limits)) {
+            return true;
+        }
+        if (!limits.needed || !light.known()) {
+            // The anti-aliasing of shader packs moves the image in a pattern of 8 frames. An even number of
+            // frames would only ever show some of its places, so an odd one is waited for.
+            cause = Cause.AGE;
+            return age % 2 != 0;
+        }
+        if (time - birth >= OLDEST) {
+            cause = Cause.AGE;
+            return false;
+        }
+        if (light.differs(this.light)) {
+            cause = Cause.LIGHT;
             return false;
         }
         return true;
     }
 
     /**
-     * Whether a new image should take over what the last one shows. Without any movement, both are
-     * the same, but what was taken over earlier is still replaced bit by bit.
+     * Whether the image is old enough for another one without a movement. This also keeps it for two
+     * frames if a single frame already takes longer than the interval.
      */
-    public boolean follows(View now) {
-        if (now.width != saved.width || now.height != saved.height || now.shareX != saved.shareX
-            || now.shareY != saved.shareY) {
-            return false;
-        }
-        // After zooming in, the old pixels would be too coarse.
-        if (Math.abs(now.zoomX / saved.zoomX - 1) > 0.001 || Math.abs(now.zoomY / saved.zoomY - 1) > 0.001) {
-            return false;
-        }
-        still = now.screen.equals(saved.screen) && now.x == saved.x && now.y == saved.y && now.z == saved.z ? still + 1 : 0;
-        return still <= SavedImage.ROUNDS;
+    private boolean mayChange(long time, Limits limits) {
+        return time - birth >= limits.interval && age >= 2;
     }
 
-    public void drawn(Object owner, View now, long time) {
-        this.owner = owner;
+    /**
+     * Looks at the terrain that the image does not have.
+     *
+     * @param missing share of the distant terrain that is not in the image
+     * @param changed whether the image shows a place where the terrain is another one now
+     */
+    public boolean isComplete(double missing, boolean changed, long time, Limits limits) {
+        if (missing > MOST_MISSING || missing > MOST_MISSING_LATER && time - birth >= LATER
+            || missing > MOST_MISSING_STILL && time - stillSince >= STILL) {
+            cause = Cause.MISSING;
+            return false;
+        }
+        if (changed && mayChange(time, limits)) {
+            cause = Cause.CHANGED;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the next image should have the camera of the last one. Its pixels hit the same faces then,
+     * and only what has changed gets another colour.
+     */
+    public boolean keepsCamera() {
+        return cause == Cause.AGE || cause == Cause.LIGHT || cause == Cause.CHANGED;
+    }
+
+    /** Remembers a new image. */
+    public void drawn(Object owner, View now, Light light, long time) {
         saved.copyFrom(now);
+        drawnAgain(owner, light, time);
+    }
+
+    /** Remembers a new image with the camera of the last one. */
+    public void drawnAgain(Object owner, Light light, long time) {
+        this.owner = owner;
+        this.light.copyFrom(light);
         usable = true;
         birth = time;
         age = 0;
+    }
+
+    /** The camera of the image. */
+    View saved() {
+        return saved;
     }
 
     public void reused() {
@@ -109,10 +179,6 @@ public final class Schedule {
 
     public Cause cause() {
         return cause;
-    }
-
-    public void tooMuchMissing() {
-        cause = Cause.MISSING;
     }
 
     /** From a place in the textures of now to the place in the saved ones. */

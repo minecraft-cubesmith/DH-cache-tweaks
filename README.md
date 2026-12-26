@@ -2,49 +2,52 @@
 
 A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant Horizons
 3.5. With a shader pack, Iris draws all terrain of Distant Horizons in every frame. This mod
-draws the distant part only in some frames, and reuses its image in the others. What it does
+draws the distant part only when something has changed, and reuses its image otherwise. What it does
 draw needs fewer vertices, because faces that point away from you are not sent.
 
-**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 did too. What is new in 0.5.0 has not, and no frame
-rates have been measured. See "What was tested".
+**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. What is new in 0.6.0 has not, and
+no frame rates have been measured. See "What was tested".
 
 ## What happens in a frame
 
 - **Closer than 256 blocks:** drawn normally.
-- **Further away:** drawn once and saved, with depth and everything the shader pack wrote. In
-  the next frames, for 0.1 seconds, a full-screen pass moves the saved image to where it belongs now. It
+- **Further away:** drawn once into textures of the mod, with depth and everything the shader pack
+  writes. After that, a full-screen pass moves this image to where it belongs in each frame. It
   uses the depth of every pixel, so walking and turning are both corrected.
 - **What the image does not have:** sections that come into view at the edge of the screen, and
   sections that Distant Horizons has loaded or changed, are drawn normally on top.
 - **Water** is always drawn.
 
-Distant terrain is drawn again after 0.1 seconds, or earlier if
+With `only_if_needed`, distant terrain is drawn again only if
 
-- moving has shifted something by more than 3 pixels,
-- more than 35 % of the distant terrain is not in the image,
-- the field of view, the window or the shader pack has changed.
+- the light has changed: the sun by half a degree (every 1.7 seconds), the rain, the sky, the
+  moon, night vision and similar values that Iris and the shader pack calculate anyway,
+- Distant Horizons has replaced terrain that is in the image,
+- moving has shifted something by more than 10 pixels, or the field of view has changed by 1 %,
+- more than 35 % of the distant terrain is not in the image, or 10 % after you stop turning,
+- the image is 10 seconds old, because shader packs may calculate their light with a delay,
+- the window or the shader pack has changed.
 
-The number of frames per image is always odd and at least three. The anti-aliasing of shader
-packs repeats after 8 frames, and an even number would show only some of its positions.
+Without it, or if a pack does not have `sunAngle`, it is drawn again after `seconds`.
 
 ## No flicker between redraws
 
-Shader packs move the whole image by a fraction of a pixel in every frame, in a pattern of 8
-(`taaOffset`). Their anti-aliasing averages the results. From one place, this offset is the only
-thing that differs between two images of the same terrain. An image that is kept for many frames
-freezes one offset, so with each redraw distant faces changed between light and dark.
+A distant tree is smaller than a few pixels. Whether a pixel hits its light or its dark side depends
+on the exact place of the pixel. Shader packs move all pixels in every frame, in a pattern of 8
+(`taaOffset`), and average the results. An image that is kept freezes one of these places, so
+each redraw used to change distant faces between light and dark. Moving the camera did the same.
 
-With `steady`, the offset is set to zero while the image is drawn, and set back afterwards. If you
-stand still, every redraw gives the same image. This needs no extra pass and no extra memory
-(0.3.0 averaged several images instead, which is gone). Distant terrain gets no anti-aliasing
-in return, so its edges are a bit more jagged.
+With `steady`, the offset is zero while the image is drawn. If the light or the terrain has changed,
+the image is also drawn from the place and in the direction of the last one, even if you have moved
+since. The same pixels hit the same faces, and only what has really changed gets another colour. This
+needs no extra pass. What the image does not reach is drawn on top as always.
 
-While you move, the pixels of each redraw still hit other places. With `keep`, a pixel of the new
-image is replaced by the one that the last image has of the same place, if the new image has that
-distance and that colour within two pixels. Changed terrain and changed light fail this check and
-show up at once. Nothing is averaged. Outlines are always new, and one of 32 pixels is renewed in
-each redraw, because copying moves pixels a little. This is one full-screen pass per redraw and
-about 17 MB at 1600 x 900. It ends 32 redraws after you stop, and pauses while you zoom.
+A movement of more than 10 pixels, a zoom, or a longer turn needs an image from the new place, and
+the pixels hit other faces once. Distant terrain gets no anti-aliasing from its offset, so
+its edges are a bit more jagged.
+
+Two earlier ways are gone: 0.3.0 averaged several images, and `keep` of 0.5.0 mixed old and new
+pixels, which looked dotted with a zoom.
 
 ## Fewer vertices
 
@@ -73,10 +76,10 @@ file apply within a second.
 |---|---|---|
 | `enabled` | `true` | Off means that Iris works as usual |
 | `start_blocks` | `256` | Terrain beyond this is reused, 128 to 1024. Never less than the render distance |
-| `seconds` | `0.10` | Draw again after this time, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
-| `pixels` | `3` | Draw again after this much movement on the screen, 1 to 10 |
-| `steady` | `true` | Draw the image without the offset for anti-aliasing |
-| `keep` | `true` | While you move, keep pixels that are still right. Needs `steady` |
+| `only_if_needed` | `true` | Draw again only if something has changed |
+| `seconds` | `0.10` | Shortest time between two redraws without a movement, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
+| `pixels` | `10` | Draw again after this much movement on the screen, 1 to 24. 3, the default up to 0.5.0, becomes 10 |
+| `steady` | `true` | Always draw the image with the same pixels, see above |
 | `skip_hidden_faces` | `true` | Do not send faces that point away from you |
 | `plants_blocks` | `0` | Distant plants up to this distance, 64 to 1024. 0 is no limit |
 | `measure` | `false` | Writes GPU times to the log every 10 seconds, also with `enabled=false` |
@@ -84,10 +87,10 @@ file apply within a second.
 
 ## Limits
 
-- The frame that draws distant terrain costs a little more than one without the mod. If
-  the difference between frames is visible as stutter, lower `seconds`.
-- What a hill hid in the saved image is filled with what is behind it, for a few frames.
-- Light and weather on distant terrain are up to `seconds` old.
+- The frame that draws distant terrain costs a little more than one without the mod.
+- What a hill hid in the saved image is filled with what is behind it until the next redraw.
+- Light on distant terrain can be 1.7 seconds old, and 10 if a pack changes it without any
+  of the values above.
 - With `steady`, distant terrain is not anti-aliased. Without it, it flickers with each redraw.
 - `steady` needs a shader pack that has its offset in a uniform called `taaOffset`.
 - It depends on internal parts of Iris and may need an update when Iris changes. If something
@@ -106,20 +109,26 @@ arrived at the render pass.
 `scene/scene.sh` runs the mod with the real graphics code of Minecraft 26.4.1 (Vulkan, with
 validation layers), on a software driver, without a window. Iris and Distant Horizons are
 replaced by small stand-ins and the terrain is made up. It compares each reused frame with
-one that draws everything. "moving" compares redraws while the
-camera moves, following each place on the terrain: the share of distant terrain that changes visibly.
+one that draws everything. "moving" runs three seconds with 60 frames each and follows every place on
+the terrain. A redraw that changes nothing visible is not a flicker.
 
-| | 0.3.0 without `smooth` | `steady` | `steady` and `keep` |
-|---|---|---|---|
-| Still | 8.9 % | 0.06 % | 0.06 % |
-| Walking | 9.5 % | 3.2 % | 0.9 % |
-| Flying, 11 blocks per second | 10.0 % | 5.5 % | 1.5 % |
-| Turning, 15 degrees per second | 13.5 % | 11.7 % | 1.9 % |
-| Turning, 60 degrees per second | 15.2 % | 13.4 % | 1.3 % |
-| Walking and turning | 13.2 % | 11.2 % | 1.3 % |
+| | Redraws per second | Distant terrain that each one changes visibly |
+|---|---|---|
+| Still | 0.6 | 0.02 % |
+| Still, zoom x 4 | 0.6 | 0.00 % |
+| Walking | 1 | 12.6 % |
+| Flying, 11 blocks per second | 3 | 12.7 % |
+| Turning, 15 degrees per second | 1 | 11.7 % |
+| Turning, 60 degrees per second | 2 | 16.6 % |
+
+0.5.0 had 9 or more in all of these cases. Without the mod, two frames in a row differ in 13 to 16 % of the
+distant terrain, because of the offset for anti-aliasing.
+
+With 10 pixels of movement, the reused images differ from complete frames by 0.7 of 255 while walking. With
+3 pixels it is 0.6, and two normal frames differ by 1.3.
 
 "sunset" switches the sun off in one frame while the camera moves. The first redraw afterwards had
-no pixel left with the old light.
+the new light everywhere. "new terrain" replaces a section and refills another one, and each caused one redraw.
 
 ## Build
 

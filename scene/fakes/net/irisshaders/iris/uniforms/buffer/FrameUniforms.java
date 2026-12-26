@@ -8,14 +8,18 @@ import java.nio.ByteOrder;
 import java.util.Map;
 import net.irisshaders.iris.pipeline.transform.ShaderResourceLayout;
 
-/** The offset for anti-aliasing and the used share of the textures, in a buffer like the one of Iris. */
+/** The values that the terrain of the scene needs, in a buffer like the one of Iris. */
 public class FrameUniforms {
-    public ByteBuffer data = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder());
+    private static final int SIZE = 224;
+    public ByteBuffer data = ByteBuffer.allocateDirect(SIZE).order(ByteOrder.nativeOrder());
     private GpuBuffer buffer;
 
     public ShaderResourceLayout getLayout() {
         return new ShaderResourceLayout(Map.of("taaOffset", new ShaderResourceLayout.Uniform(0),
-            "vpdhRenderShare", new ShaderResourceLayout.Uniform(8)));
+            "vpdhRenderShare", new ShaderResourceLayout.Uniform(8), "skyColor", new ShaderResourceLayout.Uniform(16),
+            "sunAngle", new ShaderResourceLayout.Uniform(28), "gbufferModelView", new ShaderResourceLayout.Uniform(32),
+            "gbufferModelViewInverse", new ShaderResourceLayout.Uniform(96),
+            "dhProjection", new ShaderResourceLayout.Uniform(160)));
     }
 
     public ByteBuffer data() {
@@ -26,7 +30,7 @@ public class FrameUniforms {
     public void beginFrame() {
         if (buffer == null) {
             buffer = RenderSystem.getDevice().createBuffer(() -> "frame",
-                GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, 32);
+                GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, SIZE);
         }
         RenderSystem.getDevice().createCommandEncoder().writeToBuffer(buffer.slice(), data);
     }

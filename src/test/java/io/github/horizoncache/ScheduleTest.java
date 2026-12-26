@@ -1,5 +1,6 @@
 package io.github.horizoncache;
 
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -17,6 +18,8 @@ public final class ScheduleTest {
     /** The clock of Java can start anywhere, even below zero. */
     private static final long START = Long.MAX_VALUE - 1000;
     private static final long TENTH = 100_000_000L;
+    private static final Light LIGHT = light(0.2, 0);
+    private static final Schedule.Limits LIMITS = new Schedule.Limits(TENTH, true, 3, 256);
     private static int checks;
 
     private static void check(boolean value, String name) {
@@ -38,19 +41,85 @@ public final class ScheduleTest {
 
     private static Schedule drawn(View view) {
         Schedule schedule = new Schedule();
-        schedule.drawn(OWNER, view, START);
+        schedule.drawn(OWNER, view, LIGHT, START);
         return schedule;
     }
 
     private static boolean reuse(Schedule schedule, View now) {
-        return schedule.canReuse(OWNER, now, START + 1, TENTH, 3, 256);
+        return schedule.canReuse(OWNER, now, LIGHT, START + 1, LIMITS);
+    }
+
+    /** What a shader pack knows about the light: the sun and the rain, and the direction of the light if it is there. */
+    private static Light light(double sun, double rain) {
+        ByteBuffer data = ByteBuffer.allocate(12);
+        data.putFloat(4, (float) sun).putFloat(8, (float) rain);
+        Light light = new Light();
+        light.read(data, name -> name.equals("sunAngle") ? 4 : name.equals("rainStrength") ? 8 : -1);
+        return light;
+    }
+
+    /** Whether an image that several frames have used is still good enough. */
+    private static boolean later(Schedule schedule, Light light, double seconds) {
+        return schedule.canReuse(OWNER, view(100, 0), light, START + (long) (seconds * 1e9), LIMITS);
+    }
+
+    private static Schedule used() {
+        Schedule schedule = drawn(view(100, 0));
+        schedule.reused();
+        schedule.reused();
+        schedule.reused();
+        return schedule;
+    }
+
+    private static void checkLight() {
+        check(!light(0.2, 0).differs(LIGHT) && !light(0.201, 0.01).differs(LIGHT), "too little to see");
+        check(light(0.202, 0).differs(LIGHT) && light(0.2, 0.03).differs(LIGHT), "enough to see");
+        check(!light(0.9999, 0).differs(light(0.0001, 0)), "the angle starts again after 1");
+        check(light(Double.NaN, 0).differs(LIGHT), "a broken value is not the same");
+        check(LIGHT.known(), "there is a sun");
+        Light dark = new Light();
+        dark.read(ByteBuffer.allocate(4), name -> -1);
+        check(!dark.known(), "without a sun");
+
+        check(later(used(), LIGHT, 5), "nothing has changed");
+        Schedule schedule = used();
+        check(!later(schedule, light(0.21, 0), 0.2) && schedule.cause() == Schedule.Cause.LIGHT, "the sun has moved");
+        check(schedule.keepsCamera(), "other light, same camera");
+        check(later(used(), light(0.21, 0), 0.05), "but not before the interval");
+        check(later(drawn(view(100, 0)), light(0.21, 0), 0.2), "and not before three frames");
+        schedule = used();
+        check(!later(schedule, LIGHT, 11) && schedule.cause() == Schedule.Cause.AGE, "never older than 10 seconds");
+        schedule = used();
+        schedule.reused();
+        check(!later(schedule, dark, 0.2) && schedule.cause() == Schedule.Cause.AGE, "without a sun, only the time counts");
+        check(!later(schedule, dark, 0.2) && schedule.keepsCamera(), "with the same camera too");
+        schedule.drawnAgain(OWNER, light(0.21, 0), START);
+        check(schedule.saved().x == 100 && !schedule.canReuse(OWNER, view(102, 0), LIGHT, START, LIMITS)
+            && !schedule.keepsCamera(), "after a movement, the camera of now is used");
+    }
+
+    private static void checkMissing() {
+        View first = view(100, 0);
+        check(drawn(first).isComplete(0.6, false, START + TENTH, LIMITS), "a new image is kept");
+        check(!drawn(first).isComplete(0.75, false, START, LIMITS), "unless it is nearly useless");
+        check(!drawn(first).isComplete(0.4, false, START + 6 * TENTH, LIMITS), "an older one is not");
+        Schedule schedule = drawn(first);
+        reuse(schedule, view(100, 5));
+        check(schedule.isComplete(0.2, false, START + TENTH / 2, LIMITS), "while turning");
+        schedule.canReuse(OWNER, view(100, 5), LIGHT, START + 2 * TENTH, LIMITS);
+        check(!schedule.isComplete(0.2, false, START + 2 * TENTH, LIMITS)
+            && schedule.cause() == Schedule.Cause.MISSING && !schedule.keepsCamera(), "after turning");
+        check(drawn(first).isComplete(0, true, START + 2 * TENTH, LIMITS), "new terrain waits for three frames");
+        schedule = used();
+        check(!schedule.isComplete(0, true, START + 2 * TENTH, LIMITS) && schedule.cause() == Schedule.Cause.CHANGED
+            && schedule.keepsCamera(), "new terrain");
     }
 
     private static void checkReasons() {
         View first = view(100, 0);
         check(!reuse(new Schedule(), first), "nothing is saved");
         check(reuse(drawn(first), first), "nothing has changed");
-        check(!drawn(first).canReuse(new Object(), first, START, TENTH, 3, 256), "another pipeline");
+        check(!drawn(first).canReuse(new Object(), first, LIGHT, START, LIMITS), "another pipeline");
         check(framesPerImage(60, 10) == 7, "0.1 seconds are 6 frames, but the number has to be odd");
         check(framesPerImage(60, 100) == 61, "one second");
         check(framesPerImage(144, 10) == 15, "a faster screen");
@@ -68,19 +137,13 @@ public final class ScheduleTest {
         schedule = drawn(first);
         schedule.invalidate();
         check(!reuse(schedule, first), "forgotten");
-        schedule = drawn(first);
-        check(schedule.follows(view(100, 30)), "pixels are kept after a turn");
-        check(!schedule.follows(view(100, 90, -7, 10, 0, 60, 0, 1)), "but not after zooming");
-        for (int i = 0; i < SavedImage.ROUNDS; i++) {
-            check(schedule.follows(first), "kept pixels are renewed bit by bit");
-        }
-        check(!schedule.follows(first), "nothing to do after standing still");
     }
 
     private static int framesPerImage(int rate, int hundredths) {
         Schedule schedule = drawn(view(100, 0));
         int frames = 1;
-        while (schedule.canReuse(OWNER, view(100, 0), START + frames * 1_000_000_000L / rate, hundredths * 10_000_000L, 3, 256)) {
+        while (schedule.canReuse(OWNER, view(100, 0), LIGHT, START + frames * 1_000_000_000L / rate,
+            new Schedule.Limits(hundredths * 10_000_000L, false, 3, 256))) {
             schedule.reused();
             frames++;
         }
@@ -181,14 +244,14 @@ public final class ScheduleTest {
         Settings settings = new Settings(file);
         settings.refresh(0);
         check(Files.exists(file) && settings.enabled && settings.start == 256 && settings.interval == 10
-            && settings.steady && settings.keep && settings.skipHidden && settings.plants == 0, "defaults");
-        Files.writeString(file, "enabled=false\nstart_blocks=400\nseconds=0.37\npixels=99\nmeasure=true\nsteady=false\nkeep=false\nskip_hidden_faces=false\nplants_blocks=300\n");
+            && settings.steady && settings.needed && settings.pixels == 10 && settings.skipHidden && settings.plants == 0, "defaults");
+        Files.writeString(file, "enabled=false\nstart_blocks=400\nseconds=0.37\npixels=99\nmeasure=true\nsteady=false\nonly_if_needed=false\nskip_hidden_faces=false\nplants_blocks=300\n");
         Files.setLastModifiedTime(file, FileTime.fromMillis(1));
         settings.refresh(1);
         check(settings.enabled, "not read again at once");
         settings.refresh(2_000_000_000L);
-        check(!settings.enabled && settings.start == 384 && settings.interval == 35 && settings.pixels == 10
-            && !settings.steady && !settings.keep && !settings.skipHidden && settings.plants == 256 && settings.measure && !settings.show, "steps and limits of the menu");
+        check(!settings.enabled && settings.start == 384 && settings.interval == 35 && settings.pixels == 24
+            && !settings.steady && !settings.needed && !settings.skipHidden && settings.plants == 256 && settings.measure && !settings.show, "steps and limits of the menu");
         Files.writeString(file, "enabled=true\nseconds=abc\n");
         Files.setLastModifiedTime(file, FileTime.fromMillis(2));
         settings.refresh(4_000_000_000L);
@@ -197,7 +260,7 @@ public final class ScheduleTest {
         Settings again = new Settings(file);
         again.refresh(0);
         check(again.start == 384 && again.interval == 35 && again.measure && again.plants == 256
-            && !again.steady && !again.keep && !again.skipHidden, "saved and read");
+            && !again.steady && !again.needed && !again.skipHidden, "saved and read");
         // Version 0.1.0 counted frames, and wrote 1 for "never reuse".
         int[][] old = {{1, 0}, {3, 5}, {5, 10}, {7, 10}, {15, 25}};
         for (int[] pair : old) {
@@ -205,6 +268,13 @@ public final class ScheduleTest {
             Settings converted = new Settings(file);
             converted.refresh(0);
             check(converted.interval == pair[1], pair[0] + " frames became " + converted.interval);
+        }
+        int[][] pixels = {{3, 10}, {5, 5}};
+        for (int[] pair : pixels) {
+            Files.writeString(file, "pixels=" + pair[0] + "\nkeep=true\n");
+            Settings converted = new Settings(file);
+            converted.refresh(0);
+            check(converted.pixels == pair[1] && converted.needed, "the old default was 3");
         }
         Files.writeString(file, "seconds=9\nframes=3\n");
         Settings limited = new Settings(file);
@@ -214,6 +284,8 @@ public final class ScheduleTest {
 
     public static void main(String[] arguments) throws Exception {
         checkReasons();
+        checkLight();
+        checkMissing();
         checkMatrices();
         checkCoverage();
         checkSettings();
