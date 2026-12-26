@@ -29,6 +29,7 @@ public final class Settings {
     public boolean steady = true;
     public boolean needed = true;
     public boolean skipHidden = true;
+    public boolean skipCovered = true;
     /** In blocks. 0 is without a limit. */
     public int plants = 0;
     public boolean measure = false;
@@ -94,6 +95,11 @@ public final class Settings {
                 # the image. Works with enabled=false too.
                 skip_hidden_faces=%s
 
+                # Does not send terrain and water of Distant Horizons where the shader pack shows only
+                # chunks. Does not change the image. Needs a pack made by vanilla-plus-dh-patcher.
+                # Works with enabled=false too.
+                skip_covered=%s
+
                 # Grass and flowers of Distant Horizons are only drawn up to this many blocks.
                 # 0 means no limit. Works with enabled=false too.
                 plants_blocks=%d
@@ -104,7 +110,7 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, skipHidden, plants, measure, show));
+                """.formatted(enabled, start, needed, seconds(interval), pixels, steady, skipHidden, skipCovered, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
             System.out.println("[Horizon Cache] Cannot write " + file + ": " + exception);
@@ -123,6 +129,7 @@ public final class Settings {
         steady = flag(values, "steady", steady);
         needed = flag(values, "only_if_needed", needed);
         skipHidden = flag(values, "skip_hidden_faces", skipHidden);
+        skipCovered = flag(values, "skip_covered", skipCovered);
         enabled = flag(values, "enabled", enabled);
         measure = flag(values, "measure", measure);
         show = flag(values, "show", show);

@@ -33,6 +33,8 @@ public final class SettingsPage implements ConfigEntryPoint {
             .addOptionGroup(builder.createOptionGroup()
                 .addOption(flag(builder, "hidden", true, value -> settings.skipHidden = value,
                     () -> settings.skipHidden))
+                .addOption(flag(builder, "covered", true, value -> settings.skipCovered = value,
+                    () -> settings.skipCovered))
                 .addOption(number(builder, "plants", 0, 0, 1024, 64, value -> settings.plants = value,
                     () -> settings.plants)))
             .addOptionGroup(builder.createOptionGroup()

@@ -3,7 +3,6 @@ package io.github.horizoncache.mixin;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
-import io.github.horizoncache.Faces;
 import io.github.horizoncache.HiddenFaces;
 import io.github.horizoncache.Uploads;
 import java.nio.ByteBuffer;
@@ -24,9 +23,9 @@ public abstract class IrisDhVertexBufferMixin implements Uploads {
 
     @WrapMethod(method = "uploadVertexBuffer")
     private void horizoncache$look(ByteBuffer data, int vertexCount, Operation<Void> original) {
-        Faces faces = HiddenFaces.read(data, vertexCount);
+        HiddenFaces.Known known = HiddenFaces.read(data, vertexCount);
         original.call(data, vertexCount);
-        HiddenFaces.uploaded(vertices, faces);
+        HiddenFaces.uploaded(vertices, known);
         horizoncache$upload = ++horizoncache$uploads;
     }
 

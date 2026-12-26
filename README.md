@@ -5,7 +5,7 @@ A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant
 draws the distant part only when something has changed, and reuses its image otherwise. What it does
 draw needs fewer vertices, because faces that point away from you are not sent.
 
-**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. What is new in 0.6.0 has not, and
+**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. What is new in 0.6.0 and 0.7.0 has not, and
 no frame rates have been measured. See "What was tested".
 
 ## What happens in a frame
@@ -58,6 +58,12 @@ cannot be seen from the camera is not sent: usually all undersides, and one or t
 four sides. The image stays the same. This also works for close LODs and with
 `enabled=false`.
 
+Distant Horizons also has terrain where there are chunks. A pack made by vanilla-plus-dh-patcher
+throws it away pixel by pixel: up to the render distance minus its option `VPDH_OVERLAP`, and up to the
+render distance in height. With `skip_covered`, a buffer is not sent if the box around all of its vertices
+is inside of that space, with a margin of 2 blocks. This also works for water. Other shader packs have
+other rules, so nothing is left out with them.
+
 `plants_blocks` can leave out distant grass and flowers as well. That does change the image.
 
 A shader pack cannot do either of these. Iris sends all vertices, and the shader only runs
@@ -81,6 +87,7 @@ file apply within a second.
 | `pixels` | `10` | Draw again after this much movement on the screen, 1 to 24. 3, the default up to 0.5.0, becomes 10 |
 | `steady` | `true` | Always draw the image with the same pixels, see above |
 | `skip_hidden_faces` | `true` | Do not send faces that point away from you |
+| `skip_covered` | `true` | Do not send terrain and water where the shader pack shows only chunks |
 | `plants_blocks` | `0` | Distant plants up to this distance, 64 to 1024. 0 is no limit |
 | `measure` | `false` | Writes GPU times to the log every 10 seconds, also with `enabled=false` |
 | `show` | `false` | Colours everything that is reused |
@@ -102,9 +109,13 @@ file apply within a second.
 The last one writes random sections in the vertex format of Distant Horizons and checks from
 24 000 positions that no visible face is missing.
 
-The three mixins were applied with Mixin 0.8.7 and MixinExtras 0.5.0 to the drawing and
+The three mixins of 0.7.0 were applied to the classes of Iris 1.12.4 together with its own mixins. Those of
+earlier versions were applied with Mixin 0.8.7 and MixinExtras 0.5.0 to the drawing and
 upload code of Iris 1.12.4, with stand-ins for the rest of Iris. The right index ranges
 arrived at the render pass.
+
+The same test places random sections around the camera and checks with the rule of the shader pack that
+`skip_covered` never leaves out something that can be seen. It finds 96 % of what could be left out.
 
 `scene/scene.sh` runs the mod with the real graphics code of Minecraft 26.4.1 (Vulkan, with
 validation layers), on a software driver, without a window. Iris and Distant Horizons are

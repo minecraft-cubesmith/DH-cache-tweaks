@@ -42,6 +42,8 @@ public final class HorizonCache {
     private static final long REPORT_INTERVAL = 10_000_000_000L;
     /** Blocks along the side of a section with the finest detail. */
     private static final int SECTION = 64;
+    /** The option of vanilla-plus-dh-patcher for blocks where both chunks and distant terrain are drawn. */
+    private static final String OVERLAP = "VPDH_OVERLAP";
 
     /** Tests replace this one, because they need longer for a frame than a graphics card. */
     static LongSupplier clock = System::nanoTime;
@@ -60,6 +62,9 @@ public final class HorizonCache {
     private static boolean recording;
     /** From where the terrain is drawn, or null for the camera of this frame. */
     private static Vec3 position;
+    /** Within this distance, the shader pack throws away the terrain, because chunks are there. 0 is unknown. */
+    private static float coveredRadius;
+    private static float coveredHeight;
     private static boolean broken;
     private static boolean timerBroken;
     private static int kind;
@@ -76,6 +81,8 @@ public final class HorizonCache {
     public static void draw(IrisRenderingPipeline pipeline, RenderFramebuffer target, EDhApiTerrainRenderPass pass,
                             IDhApiReadOnlyList<?> terrain, Original original) {
         if (pass == EDhApiTerrainRenderPass.OPAQUE) {
+            SETTINGS.refresh(clock.getAsLong());
+            findCovered();
             begin(pipeline, target, terrain, original);
             original.draw(pass, remaining(terrain));
         } else if (pass == EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO) {
@@ -145,6 +152,39 @@ public final class HorizonCache {
         } catch (RuntimeException exception) {
             fail(exception);
         }
+    }
+
+    /**
+     * Every shader pack decides on its own where terrain of Distant Horizons ends, so this needs a known one:
+     * vanilla-plus-dh-patcher throws it away up to the render distance minus VPDH_OVERLAP, and up to the render
+     * distance in height. It does so without looking whether the chunks are there.
+     */
+    private static void findCovered() {
+        coveredRadius = 0;
+        if (!SETTINGS.skipCovered) {
+            return;
+        }
+        Iris.getCurrentPack().ifPresent(pack -> {
+            var options = pack.getShaderPackOptions().getOptionValues();
+            if (!options.getOptionSet().getStringOptions().containsKey(OVERLAP)) {
+                return;
+            }
+            try {
+                coveredHeight = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16;
+                coveredRadius = coveredHeight - Integer.parseInt(options.getStringValueOrDefault(OVERLAP).trim());
+            } catch (NumberFormatException exception) {
+                coveredRadius = 0;
+            }
+        });
+    }
+
+    /** The saved image can be drawn from another place, and never has close terrain. */
+    static float coveredRadius() {
+        return recording ? 0 : coveredRadius;
+    }
+
+    static float coveredHeight() {
+        return coveredHeight;
     }
 
     /** Where the terrain is drawn, in place of the textures of the shader pack. */

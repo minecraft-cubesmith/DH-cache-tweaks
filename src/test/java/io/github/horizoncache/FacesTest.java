@@ -116,6 +116,52 @@ public final class FacesTest {
         check(sent < all * 0.85, "the test is not useless");
     }
 
+    /** The rule of the shader pack, for one place. */
+    private static boolean thrownAway(double x, double y, double z, double radius, double height) {
+        return Math.hypot(x, z) < radius && Math.abs(y) < height;
+    }
+
+    private static void checkCovered() {
+        Random random = new Random(5);
+        int covered = 0;
+        int possible = 0;
+        for (int i = 0; i < 1500; i++) {
+            int size = 64 << random.nextInt(2);
+            List<Face> section = section(random, size, random.nextBoolean());
+            if (section.isEmpty()) {
+                continue;
+            }
+            Bounds bounds = Bounds.of(write(section), section.size() * 4);
+            for (int j = 0; j < 40; j++) {
+                double height = 16 * random.nextInt(2, 33);
+                double radius = height - 8 * random.nextInt(9);
+                double x = random.nextDouble(-300, 300);
+                double y = random.nextDouble(-450, 50);
+                double z = random.nextDouble(-300, 300);
+                boolean all = true;
+                for (Face face : section) {
+                    for (int corner = 0; corner < 4 && all; corner++) {
+                        int[] c = CORNERS[face.direction % 6][corner];
+                        double[] p = new double[3];
+                        p[face.axis()] = face.plane + (face.direction == 6 ? c[1] : 0);
+                        p[(face.axis() + 1) % 3] = face.a + c[0] * face.sizeA;
+                        p[(face.axis() + 2) % 3] = face.b + c[1] * face.sizeB;
+                        all = thrownAway(x + p[0], y + p[1], z + p[2], radius, height);
+                    }
+                }
+                boolean skipped = bounds.isWithin((float) x, (float) y, (float) z, (float) radius, (float) height);
+                check(all || !skipped, "something that can be seen is skipped");
+                covered += skipped ? 1 : 0;
+                possible += all ? 1 : 0;
+            }
+        }
+        System.out.printf("covered sections: %d of %d are skipped%n", covered, possible);
+        check(covered > 0.7 * possible && possible > 100, "the test is not useless");
+        check(!new Bounds(0, 0, 0, 1, 1, 1).isWithin(0, 0, 0, 0, 100), "an unknown distance skips nothing");
+        check(!new Bounds(0, 0, 0, 1, 1, 1).isWithin(0, 0, 0, -16, 100), "a negative distance skips nothing");
+        check(Bounds.of(ByteBuffer.allocate(40), 2) == null, "another vertex format is not measured");
+    }
+
     private static void checkOddData() {
         Random random = new Random(4);
         List<Face> mixed = section(random, 64, true);
@@ -139,6 +185,7 @@ public final class FacesTest {
     public static void main(String[] arguments) {
         checkNothingIsLost();
         checkOddData();
+        checkCovered();
         System.out.println(checks + " checks passed");
     }
 }

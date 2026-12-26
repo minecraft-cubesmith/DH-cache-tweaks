@@ -18,6 +18,8 @@
   "horizoncache.steady.tooltip": "Always draws distant terrain from the same position. Without this, the anti-aliasing of the shader pack moves the image a little for each redraw, and distant faces change between light and dark. Costs nothing, but distant edges look a bit more jagged.",
   "horizoncache.hidden": "Skip faces that point away",
   "horizoncache.hidden.tooltip": "Does not send the sides of distant terrain that you cannot see from where you are. Fewer vertices, same image.",
+  "horizoncache.covered": "Skip what chunks cover",
+  "horizoncache.covered.tooltip": "Does not send terrain and water of Distant Horizons where the shader pack shows only chunks. Fewer vertices and the same image. Needs a pack made by vanilla-plus-dh-patcher.",
   "horizoncache.plants": "Distant plants up to",
   "horizoncache.plants.tooltip": "Grass and flowers of Distant Horizons are not drawn beyond this distance. Closer means fewer vertices. They disappear in areas of 64 blocks.",
   "horizoncache.plants.value": "%s blocks",

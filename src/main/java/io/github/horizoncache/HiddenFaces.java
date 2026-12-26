@@ -6,38 +6,53 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** Leaves out faces of Distant Horizons that point away from the camera. */
+/** Leaves out faces of Distant Horizons that point away from the camera, or that chunks cover anyway. */
 public final class HiddenFaces {
     /** Draws some of the indices of the current buffer. This is the code of Iris. */
     public interface Original {
         void draw(int count, int first);
     }
 
+    /** What is known about a buffer. Both parts can be null. */
+    public record Known(Faces faces, Bounds bounds) {
+    }
+
     private static final int INDICES = 6;
-    private static final Map<GpuBuffer, Faces> KNOWN = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<GpuBuffer, Known> KNOWN = Collections.synchronizedMap(new WeakHashMap<>());
     private static final int[] RANGES = Faces.ranges();
 
     private HiddenFaces() {
     }
 
     /** Looks at new vertices. This never stops an upload. */
-    public static Faces read(ByteBuffer vertices, int count) {
+    public static Known read(ByteBuffer vertices, int count) {
         try {
-            return Faces.of(vertices, count);
+            return new Known(Faces.of(vertices, count), Bounds.of(vertices, count));
         } catch (RuntimeException exception) {
             return null;
         }
     }
 
-    public static void uploaded(GpuBuffer buffer, Faces faces) {
+    public static void uploaded(GpuBuffer buffer, Known known) {
         if (buffer == null) {
             return;
         }
-        if (faces == null) {
+        if (known == null) {
             KNOWN.remove(buffer);
         } else {
-            KNOWN.put(buffer, faces);
+            KNOWN.put(buffer, known);
         }
+    }
+
+    /** Whether the shader pack would throw away every pixel of a buffer. Render thread only. */
+    public static boolean isCovered(GpuBuffer buffer, float x, float y, float z) {
+        float radius = HorizonCache.coveredRadius();
+        if (radius <= 0) {
+            return false;
+        }
+        Known known = KNOWN.get(buffer);
+        return known != null && known.bounds != null
+            && known.bounds.isWithin(x, y, z, radius, HorizonCache.coveredHeight());
     }
 
     /**
@@ -46,7 +61,8 @@ public final class HiddenFaces {
      * @param x where the corner of the section is, seen from the camera
      */
     public static void draw(GpuBuffer buffer, int indices, float x, float y, float z, Original original) {
-        Faces faces = HorizonCache.SETTINGS.skipHidden ? KNOWN.get(buffer) : null;
+        Known known = HorizonCache.SETTINGS.skipHidden ? KNOWN.get(buffer) : null;
+        Faces faces = known == null ? null : known.faces;
         if (faces == null) {
             original.draw(indices, 0);
             HorizonCache.countDrawn(indices / INDICES * 4);
