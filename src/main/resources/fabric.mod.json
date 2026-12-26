@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "horizoncache",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "name": "Horizon Cache",
   "description": "Reuses the image of distant terrain of Distant Horizons for a few frames instead of drawing it in every frame, and does not send faces that point away. For shader packs with Iris. Experimental.",
   "license": "MIT",

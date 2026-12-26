@@ -45,7 +45,8 @@ public final class Scene {
     static final String VERTEX = """
         #version 330
         #extension GL_ARB_separate_shader_objects : require
-        layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; vec4 Jitter; };
+        layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; };
+        layout(std140) uniform Frame { vec4 Jitter; };
         layout(location = 0) out vec3 scene;
         layout(location = 1) flat out vec3 normal;
         layout(location = 2) flat out vec3 tint;
@@ -95,7 +96,7 @@ public final class Scene {
     static final String FRAGMENT = """
         #version 330
         #extension GL_ARB_separate_shader_objects : require
-        layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; vec4 Jitter; };
+        layout(std140) uniform Section { mat4 Screen; vec4 Corner; ivec4 Place; };
         layout(location = 0) in vec3 scene;
         layout(location = 1) flat in vec3 normal;
         layout(location = 2) flat in vec3 tint;
@@ -139,6 +140,8 @@ public final class Scene {
     static GpuBuffer readColor, readDepth;
     static Matrix4f screen;
     static long drawn;
+    /** How much the camera enlarges the image. */
+    static float zoom = 1;
 
     static void split(int x, int z, int detail) {
         int size = 64 << detail;
@@ -154,7 +157,6 @@ public final class Scene {
         if (terrain.size() == 0) return;
         int stride = 256;
         ByteBuffer data = ByteBuffer.allocateDirect(stride * terrain.size()).order(ByteOrder.nativeOrder());
-        FloatParameters f = new FloatParameters();
         for (int i = 0; i < terrain.size(); i++) {
             Section s = (Section) terrain.get(i);
             int o = i * stride;
@@ -162,7 +164,6 @@ public final class Scene {
             data.putFloat(o + 64, (float) (s.x - Camera.at.x)).putFloat(o + 68, (float) -Camera.at.y)
                 .putFloat(o + 72, (float) (s.z - Camera.at.z)).putFloat(o + 76, s.size() / (float) COLUMNS);
             data.putInt(o + 80, s.x).putInt(o + 84, s.z).putInt(o + 88, kind == EDhApiTerrainRenderPass.OPAQUE ? 0 : 1);
-            data.putFloat(o + 96, f.x).putFloat(o + 100, f.y).putFloat(o + 104, f.sx).putFloat(o + 108, f.sy);
         }
         RenderPassDescriptor.Builder pass = RenderPassDescriptor.builder(() -> "terrain", layout);
         TARGET.colors.forEach(pass::withAttachment);
@@ -170,17 +171,13 @@ public final class Scene {
         try (GpuBuffer buffer = device.createBuffer(() -> "sections", GpuBuffer.USAGE_UNIFORM, data);
              RenderPass p = device.createCommandEncoder().createRenderPass(pass.build(new RenderPass.RenderArea(0, 0, W, H)))) {
             p.setPipeline(pipeline);
+            p.setUniform("Frame", IRIS.uniforms.snapshot());
             for (int i = 0; i < terrain.size(); i++) {
-                p.setUniform("Section", buffer.slice(i * stride, 128));
+                p.setUniform("Section", buffer.slice(i * stride, 96));
                 p.draw(COLUMNS * COLUMNS * 30, 1, 0, 0);
                 drawn += COLUMNS * COLUMNS * 30;
             }
         }
-    }
-
-    static final class FloatParameters {
-        final float x = IRIS.uniforms.data.getFloat(0), y = IRIS.uniforms.data.getFloat(4),
-            sx = IRIS.uniforms.data.getFloat(8), sy = IRIS.uniforms.data.getFloat(12);
     }
 
     static boolean visible(Section s) {
@@ -243,11 +240,12 @@ public final class Scene {
     static void place(double x, double y, double z, double pitch, double yaw, int frame, boolean jitter, float share) {
         Camera.at = new Vec3(x, y, z);
         CapturedRenderingState.INSTANCE.view = new Matrix4f().rotateX((float) Math.toRadians(pitch)).rotateY((float) Math.toRadians(yaw));
-        DHCompat.projection = new Matrix4f().setPerspective((float) Math.toRadians(70), W / (float) H, 40, 3600);
+        DHCompat.projection = new Matrix4f().setPerspective(2 * (float) Math.atan(Math.tan(Math.toRadians(35)) / zoom), W / (float) H, 40, 3600);
         screen = new Matrix4f(DHCompat.projection).mul(CapturedRenderingState.INSTANCE.view);
         var d = IRIS.uniforms.data;
         d.putFloat(0, jitter ? (float) (JITTER[frame % 8][0] * 0.6 / W) : 0).putFloat(4, jitter ? (float) (JITTER[frame % 8][1] * 0.6 / H) : 0);
         d.putFloat(8, share).putFloat(12, share);
+        IRIS.uniforms.beginFrame();
     }
 
     /** Position of a depth along the view, in blocks. */
@@ -318,6 +316,8 @@ public final class Scene {
         double usual = 0, jumps = 0, worst = 0;
         int cycles = 0, frames = 72;
         int[] shown = null;
+        Image previous = null;
+        int most = 0;
         for (int i = 0; i < frames; i++) {
             place(i * speed / 60 * 0.8, 118, -i * speed / 60 * 0.6, 8, 20, i, true, 1);
             Image real = frame(false);
@@ -326,6 +326,14 @@ public final class Scene {
             if (i >= frames - 20) usual = Math.max(usual, changed(next, normal, real.depth));
             normal = next;
             Image test = frame(true);
+            if (previous != null && i >= frames - 24) {
+                int different = 0;
+                for (int j = 0; j < W * H; j++) {
+                    if (real.depth[j] > 0 && distance(real.depth[j]) >= 330 && test.color[j] != previous.color[j]) different++;
+                }
+                most = Math.max(most, different);
+            }
+            previous = test;
             if (drawn == full) {
                 float[] now = split(test.color);
                 if (i >= frames - 24) {
@@ -346,6 +354,7 @@ public final class Scene {
             if (sky && !ideally) holes++;
         }
         System.out.println(name + ": " + holes + " pixels show sky where there is none without the mod");
+        System.out.println(name + ": at most " + most + " distant pixels differ at all between two frames in a row");
         double error = 0;
         for (int i = 0; i < last.length; i++) error += Math.abs(last[i] - normal[i]);
         write(out.resolve(name + "_redrawn.png"), shown);
@@ -377,7 +386,8 @@ public final class Scene {
         layout = b.build();
         var name = Identifier.fromNamespaceAndPath("scene", "terrain");
         var description = RenderPipeline.builder().withLocation(name).withVertexShader(name).withFragmentShader(name)
-            .withBindGroupLayout(BindGroupLayout.builder().withUniform("Section", UniformType.UNIFORM_BUFFER).build())
+            .withBindGroupLayout(BindGroupLayout.builder().withUniform("Section", UniformType.UNIFORM_BUFFER)
+                .withUniform("Frame", UniformType.UNIFORM_BUFFER).build())
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false)
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true));
         for (int i = 0; i < 3; i++) description.withColorTargetState(i, ColorTargetState.DEFAULT);
@@ -395,8 +405,12 @@ public final class Scene {
             {"walk and turn", 4.3, 60., 1f}, {"fast turn", 0., 180., 1f}, {"creative flight", 10.9, 0., 1f},
             {"elytra", 30., 0., 1f}, {"upscaled walk", 4.3, 0., 0.67f}};
         System.out.println("percent of the screen: missing terrain, terrain instead of sky, wrong distance | color error 0-255 | vertices drawn");
-        for (Object[] test : new Object[][]{{"stability", 0.}, {"stability walking", 4.3}})
+        for (Object[] test : new Object[][]{{"stability", 0., 1f}, {"stability walking", 4.3, 1f},
+            {"stability zoomed", 0., 4f}, {"stability zoomed walking", 4.3, 4f}}) {
+            zoom = (float) test[2];
             if (a.length > 1 && List.of(a).contains((String) test[0])) stability(out, (double) test[1], (String) test[0]);
+        }
+        zoom = 1;
         for (Object[] move : moves) {
             if (a.length > 1 && !List.of(a).subList(1, a.length).contains((String) move[0])) continue;
             HorizonCache.pipelineDeleted();

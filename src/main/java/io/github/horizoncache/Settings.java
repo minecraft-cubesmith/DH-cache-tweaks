@@ -26,7 +26,7 @@ public final class Settings {
     /** Hundredths of a second. */
     public int interval = 10;
     public int pixels = 3;
-    public boolean smooth = true;
+    public boolean steady = true;
     public boolean skipHidden = true;
     /** In blocks. 0 is without a limit. */
     public int plants = 0;
@@ -80,9 +80,9 @@ public final class Settings {
                 # It is drawn again earlier if moving has shifted something by this many pixels.
                 pixels=%d
 
-                # Averages the last images. Without it, trees and hills that are smaller than a pixel
-                # change their colour each time the terrain is drawn again.
-                smooth=%s
+                # Draws the terrain without the small offset that shader packs give each frame. Without
+                # this, every redraw hits other faces, and distant trees and hills flicker.
+                steady=%s
 
                 # Does not send faces of distant terrain that point away from you. Does not change
                 # the image. Works with enabled=false too.
@@ -98,7 +98,7 @@ public final class Settings {
 
                 # Colours everything that comes from the saved image.
                 show=%s
-                """.formatted(enabled, start, seconds(interval), pixels, smooth, skipHidden, plants, measure, show));
+                """.formatted(enabled, start, seconds(interval), pixels, steady, skipHidden, plants, measure, show));
             modified = Files.getLastModifiedTime(file);
         } catch (IOException exception) {
             System.out.println("[Horizon Cache] Cannot write " + file + ": " + exception);
@@ -114,7 +114,7 @@ public final class Settings {
         int newInterval = interval(values);
         int newPixels = number(values, "pixels", pixels, 1, 10);
         int newPlants = number(values, "plants_blocks", plants, 0, 1024);
-        smooth = flag(values, "smooth", smooth);
+        steady = flag(values, "steady", steady);
         skipHidden = flag(values, "skip_hidden_faces", skipHidden);
         enabled = flag(values, "enabled", enabled);
         measure = flag(values, "measure", measure);

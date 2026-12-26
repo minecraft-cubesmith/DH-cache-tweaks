@@ -45,6 +45,7 @@ public final class HorizonCache {
     private static final Schedule SCHEDULE = new Schedule();
     private static final SavedImage IMAGE = new SavedImage();
     private static final GpuTimer TIMER = new GpuTimer();
+    private static final AntiAliasing OFFSET = new AntiAliasing();
     private static final View NOW = new View();
     /** What the image shows, with the number of vertices that each section had. */
     private static final Map<Object, Integer> SAVED = new IdentityHashMap<>();
@@ -102,19 +103,22 @@ public final class HorizonCache {
             return;
         }
         // Nothing of Iris is caught here. Its errors should look like they do without this mod.
-        boolean smooth = SETTINGS.smooth;
         Selection selection = new Selection(distant);
-        original.draw(EDhApiTerrainRenderPass.OPAQUE, selection);
-        original.draw(EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO, closeEnough(selection));
+        FrameUniforms uniforms = pipeline.getFrameUniforms();
+        if (steady(uniforms)) {
+            OFFSET.pause(uniforms);
+        }
+        try {
+            original.draw(EDhApiTerrainRenderPass.OPAQUE, selection);
+            original.draw(EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO, closeEnough(selection));
+        } finally {
+            OFFSET.resume();
+        }
         for (Object section : distant) {
             SKIPPED.put(section, true);
         }
         try {
-            if (smooth) {
-                IMAGE.average(target.getDepthView(), target.getColorViews(), NOW, 2 * startDistance());
-            } else {
-                IMAGE.save(target.getDepthView(), target.getColorViews());
-            }
+            IMAGE.save(target.getDepthView(), target.getColorViews());
             SCHEDULE.drawn(pipeline, NOW, time);
         } catch (RuntimeException exception) {
             fail(exception);
@@ -136,7 +140,7 @@ public final class HorizonCache {
         }
         look(pipeline, depth);
         // Closer terrain is cut off pixel by pixel where chunks begin, and that border moves.
-        double start = startDistance();
+        double start = Math.max(SETTINGS.start, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
         int height = Minecraft.getInstance().level.getHeight();
         boolean reuse = SCHEDULE.canReuse(pipeline, NOW, System.nanoTime(),
             SETTINGS.interval * 10_000_000L, SETTINGS.pixels, start);
@@ -192,10 +196,7 @@ public final class HorizonCache {
         if (distant.isEmpty()) {
             return distant;
         }
-        IMAGE.prepare(depth, colors, SETTINGS.smooth);
-        if (SETTINGS.smooth) {
-            IMAGE.before(colors);
-        }
+        IMAGE.prepare(depth, colors);
         for (Object section : distant) {
             SAVED.put(section, count((IDhApiTerrainBufferContainer) section));
         }
@@ -231,10 +232,6 @@ public final class HorizonCache {
         drawnVertices += count;
     }
 
-    private static double startDistance() {
-        return Math.max(SETTINGS.start, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
-    }
-
     /** How far the camera is outside of a range of this size. */
     private static double outside(double low, double size) {
         return Math.max(0, Math.max(low, -low - size));
@@ -263,6 +260,8 @@ public final class HorizonCache {
                         || "2".equals(options.getStringValue("VPDH_UPSCALER").orElse("")))
                     : java.util.Optional.empty();
             }).orElse(true);
+        // The saved image has no offset, and moving it by one would only show other pixels of it.
+        moves &= !steady(uniforms);
         float shareX = uniform(uniforms, "vpdhRenderShare", 0, 1);
         float shareY = uniform(uniforms, "vpdhRenderShare", 1, 1);
         Vec3 camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
@@ -271,6 +270,10 @@ public final class HorizonCache {
             depth.getWidth(0), depth.getHeight(0),
             moves ? uniform(uniforms, "taaOffset", 0, 0) : 0, moves ? uniform(uniforms, "taaOffset", 1, 0) : 0,
             shareX > 0 && shareX <= 1 ? shareX : 1, shareY > 0 && shareY <= 1 ? shareY : 1);
+    }
+
+    private static boolean steady(FrameUniforms uniforms) {
+        return SETTINGS.steady && AntiAliasing.exists(uniforms);
     }
 
     /** A number of a vector that the shader pack defines, for this frame. */
