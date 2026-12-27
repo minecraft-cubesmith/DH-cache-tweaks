@@ -26,7 +26,7 @@ public final class SettingsPage implements ConfigEntryPoint {
                     () -> settings.start))
                 .addOption(refresh(builder, settings))
                 .addOption(flag(builder, "needed", true, value -> settings.needed = value, () -> settings.needed))
-                .addOption(number(builder, "interval", 10, 0, Settings.LONGEST, Settings.STEP,
+                .addOption(number(builder, "interval", 25, 0, Settings.LONGEST, Settings.STEP,
                     value -> settings.interval = value, () -> settings.interval))
                 .addOption(number(builder, "pixels", 10, 1, 24, 1, value -> settings.pixels = value,
                     () -> settings.pixels))

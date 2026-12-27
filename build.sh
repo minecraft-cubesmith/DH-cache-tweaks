@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")"
 joml=${1:?usage: build.sh PATH_TO_joml-1.10.8.jar}
+version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' src/main/resources/fabric.mod.json)
 rm -rf build
 mkdir -p build/classes build/test
 javac --release 21 -implicit:none -nowarn -proc:none -d build/classes -cp "$joml" -sourcepath stubs:stubs-mods \
@@ -13,4 +14,4 @@ javac --release 21 -implicit:none -nowarn -proc:none -d build/test -cp "build/cl
 java -cp "build/classes:build/test:$joml" io.github.horizoncache.ScheduleTest
 java -cp "build/classes:build/test:$joml" io.github.horizoncache.FacesTest
 cp -r src/main/resources/. build/classes/
-jar --create --file build/horizon-cache-0.10.0.jar -C build/classes . -C . LICENSE
+jar --create --file "build/horizon-cache-$version.jar" -C build/classes . -C . LICENSE

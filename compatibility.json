@@ -1,0 +1,46 @@
+{
+  "repository": "minecraft-cubesmith/DH-cache-tweaks",
+  "mod_id": "horizoncache",
+  "dependency": {
+    "name": "Distant Horizons",
+    "slug": "distanthorizons",
+    "loader": "fabric",
+    "per_minecraft": true,
+    "betas": false
+  },
+  "companions": [
+    {
+      "name": "Iris",
+      "slug": "iris"
+    },
+    {
+      "name": "Sodium",
+      "slug": "sodium"
+    }
+  ],
+  "first_minecraft": "26.4",
+  "first_dependency": "3.5.0",
+  "last_check": "2026-12-27",
+  "entries": [
+    {
+      "release": "1.1.1",
+      "minecraft": "26.4",
+      "dependency": "3.5.0",
+      "with": {
+        "Iris": "1.12.5",
+        "Sodium": "0.9.4",
+        "Fabric Loader": "0.20.1"
+      }
+    },
+    {
+      "release": "1.1.1",
+      "minecraft": "26.4.1",
+      "dependency": "3.5.0",
+      "with": {
+        "Iris": "1.12.5",
+        "Sodium": "0.9.4",
+        "Fabric Loader": "0.20.1"
+      }
+    }
+  ]
+}

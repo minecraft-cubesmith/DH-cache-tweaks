@@ -1,11 +1,69 @@
-# Horizon Cache
+# DH-cache-tweaks: Horizon Cache
 
-A small Fabric mod for Minecraft 26.4 with Iris 1.12.4, Sodium 0.9.4 and Distant Horizons
-3.5. With a shader pack, Iris draws all terrain of Distant Horizons in every frame. This mod
-draws the distant part only when something has changed, and reuses its image otherwise. What it does
-draw needs fewer vertices, because faces that point away from you are not sent.
+A small Fabric mod that makes [Distant Horizons](https://modrinth.com/mod/distanthorizons) cheaper to draw while a
+shader pack is active in [Iris](https://modrinth.com/mod/iris).
 
-**Experimental.** Version 0.1.0 ran in the game. `steady` of 0.4.0 and 0.5.0 did too. 0.6.0 did as well. 0.8.0 and 0.9.0 did too. What is new in 0.10.0 has not. No frame rates have been compared. See "What was tested".
+With a shader pack, Iris draws all distant terrain again in every frame, although it hardly changes. This mod
+
+- **keeps the image of distant terrain and water**, moves it along with the camera, and draws it again only when the
+  light, the terrain or the view has changed,
+- **does not send what cannot be seen:** faces that point away from you, and distant terrain that chunks cover.
+
+It works with shader packs in general. Distant water and hiding covered terrain need a pack made by
+[vanilla-plus-shader-performance-patch](https://github.com/minecraft-cubesmith/vanilla-plus-shader-performance-patch).
+[iris-performance-tweaks](https://github.com/minecraft-cubesmith/iris-performance-tweaks) does something similar for
+shadows, and both work together. The mod is experimental and depends on internal parts of Iris.
+
+## Installation
+
+1. Install [Fabric Loader](https://fabricmc.net/use/installer/), Iris,
+   [Sodium](https://modrinth.com/mod/sodium) and Distant Horizons.
+2. Find your versions in the table below, and download the JAR file of that release.
+3. Put it into the `mods` folder of your Minecraft folder.
+4. The settings are in the game under **Video Settings → Horizon Cache**.
+
+## Which release to use
+
+<!-- compatibility:begin (written by compat/run.py) -->
+| Minecraft | Distant Horizons | Release to use | Checked with |
+|---|---|---|---|
+| **26.4.X** | **3.5.0** | [1.1.1](https://github.com/minecraft-cubesmith/DH-cache-tweaks/releases/tag/1.1.1) | Iris 1.12.5, Sodium 0.9.4, Fabric Loader 0.20.1 |
+
+Last automatic check: 2026-12-27.
+<!-- compatibility:end -->
+
+`26.4.X` stands for every release that begins with 26.4 and exists at the time of the check. The check
+starts the real Fabric Loader with the listed mods, applies all mixins, and looks up everything the mod uses. It does not
+draw anything, so it cannot find wrong images. Minecraft 26.4.1 was also played with Iris 1.12.5, Distant Horizons 3.5.0
+and Vulkan on an NVIDIA card.
+
+On the first day of each month, [a workflow](../../actions/workflows/compatibility.yml) looks for new versions of
+Minecraft and Distant Horizons. If the latest release passes with them, the workflow adds them to this table. If it does not,
+the workflow fails, and a new release is needed. For that there is a
+[prompt for a language model](prompt%20for%20compatibility%20update.md).
+
+## Version numbers
+
+A version has the form `A.B.C`, for example 1.1.1.
+
+| Number | Increases when |
+|---|---|
+| **A** | the mod does something new or different |
+| **B** | the code had to be adapted to a change in Iris, Distant Horizons or Vanilla Plus |
+| **C** | it was only built again for new versions of them, without changes to the code |
+
+Numbers to the right of an increased one start again at 0. Versions 0.x are the development history from before the
+first release.
+
+## Use of AI
+
+An AI assistant (a large language model) was used to develop this project.
+
+- **Used for:** writing most of the code, tests, tools and documentation, studying the source code of the projects it
+  works with, and analysing logs and measurements.
+- **Not used for:** deciding what to optimise and how much image quality to give up for it, playing and judging the
+  result in Minecraft, choosing the default settings, and deciding what to publish. A person did that.
+- **Not included:** the mod contains no AI, no generated images or textures, and sends no data anywhere.
 
 ## What happens in a frame
 
@@ -108,7 +166,7 @@ file apply within a second.
 | `start_blocks` | `256` | Terrain beyond this is reused, 128 to 1024. Never less than the render distance |
 | `refresh_seconds` | `auto` | How often terrain and water are drawn again. `auto` uses the next two settings. 0.05 to 30 is a fixed rate |
 | `only_if_needed` | `true` | Draw again only if something has changed |
-| `seconds` | `0.10` | Shortest time between two redraws without a movement, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
+| `seconds` | `0.25` | Shortest time between two redraws without a movement, 0.05 to 1. 0 is every frame. `frames` of 0.1.0 is converted |
 | `pixels` | `10` | Draw again after this much movement on the screen, 1 to 24. 3, the default up to 0.5.0, becomes 10 |
 | `steady` | `true` | Always draw the image with the same pixels, see above |
 | `take_turns` | `true` | Wait one frame if Shadow Pause has just drawn the shadows again |
@@ -133,7 +191,7 @@ water was sent.
 - It depends on internal parts of Iris and may need an update when Iris changes. If something
   fails, the mod says so in the log and switches itself off.
 
-## What was tested
+## What was tested outside of the game
 
 The fixed refresh rates of 0.10.0 are tested with one simulated minute each, and ran in the scene below: with 0.2 s
 there were 5 redraws in one second, with `auto` one.
@@ -190,9 +248,16 @@ the new light everywhere. "new terrain" replaces a section and refills another o
 
 ## Build
 
-`sh build.sh PATH_TO_joml-1.10.8.jar` needs only a JDK. The folders `stubs` and `stubs-mods`
-have the few signatures that the compiler needs. They are not part of the mod.
+`sh build.sh PATH_TO_joml-1.10.8.jar` needs only a JDK 21 or newer and
+[JOML](https://repo1.maven.org/maven2/org/joml/joml/1.10.8/). It runs the tests and writes the mod to `build`. The folders
+`stubs` and `stubs-mods` have the few signatures that the compiler needs. They are not part of the mod.
+
+To check new versions yourself, with a JDK 25:
+
+```sh
+python3 compat/run.py check --release 1.1.1 --artifact build/horizon-cache-1.1.1.jar
+```
 
 ## Licence
 
-MIT. Not affiliated with Iris, Sodium, Distant Horizons, Mojang or any shader author.
+[MIT](LICENSE). Not affiliated with Iris, Sodium, Distant Horizons, Mojang or any shader author.

@@ -26,7 +26,7 @@ public final class Settings {
     public boolean enabled = true;
     public int start = 256;
     /** Hundredths of a second. */
-    public int interval = 10;
+    public int interval = 25;
     public int pixels = 10;
     /** One of {@link #REFRESH}. */
     public int refresh = 0;

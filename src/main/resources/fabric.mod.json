@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "horizoncache",
-  "version": "0.10.0",
+  "version": "1.1.1",
   "name": "Horizon Cache",
   "description": "Reuses the image of distant terrain of Distant Horizons until the light or the terrain changes, and does not send faces that point away. For shader packs with Iris. Experimental.",
   "license": "MIT",

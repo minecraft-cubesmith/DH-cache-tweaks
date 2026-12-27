@@ -312,7 +312,7 @@ public final class ScheduleTest {
         Path file = Files.createTempDirectory("horizoncache").resolve("config/horizon-cache.properties");
         Settings settings = new Settings(file);
         settings.refresh(0);
-        check(Files.exists(file) && settings.enabled && settings.start == 256 && settings.interval == 10
+        check(Files.exists(file) && settings.enabled && settings.start == 256 && settings.interval == 25
             && settings.steady && settings.needed && settings.pixels == 10 && settings.skipHidden && settings.plants == 0, "defaults");
         Files.writeString(file, "enabled=false\nstart_blocks=400\nseconds=0.37\npixels=99\nmeasure=true\nsteady=false\nonly_if_needed=false\nskip_hidden_faces=false\nplants_blocks=300\n");
         Files.setLastModifiedTime(file, FileTime.fromMillis(1));
