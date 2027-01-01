@@ -29,7 +29,7 @@ shadows, and both work together. The mod is experimental and depends on internal
 |---|---|---|---|
 | **26.4.X** | **3.5.0** | [1.1.1](https://github.com/minecraft-cubesmith/DH-cache-tweaks/releases/tag/1.1.1) | Iris 1.12.5, Sodium 0.9.4, Fabric Loader 0.20.1 |
 
-Last automatic check: 2026-12-27.
+Last automatic check: 2027-01-01.
 <!-- compatibility:end -->
 
 `26.4.X` stands for every release that begins with 26.4 and exists at the time of the check. The check
